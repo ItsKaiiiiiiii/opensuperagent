@@ -484,6 +484,10 @@ export class ApiServer {
       if (req.method === "GET" && path === "/api/overview") {
         return json(res, 200, view.overview());
       }
+      if (req.method === "GET" && path === "/api/console/chat") {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        return json(res, 200, view.chat(offset));
+      }
       if (req.method === "GET" && /^\/api\/router\/runs\/run_[a-zA-Z0-9]+$/.test(path)) {
         const trace = view.routerRun(path.split("/")[4]!);
         return json(res, trace ? 200 : 404, trace ?? { error: "not found" });

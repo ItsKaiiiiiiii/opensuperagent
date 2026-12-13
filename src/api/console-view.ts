@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { App } from "../app.js";
 import { rows } from "../storage/db.js";
 
@@ -269,6 +271,115 @@ export class ConsoleView {
         const delivery = store.deliveries.get(deliveryId!);
         return delivery ? [delivery] : [];
       }),
+    };
+  }
+
+  /**
+   * Console conversation timeline: user messages (console triggers) and
+   * Router replies (console deliveries) merged in chronological order,
+   * with the tasks each user message spawned for inline chips.
+   */
+  chat(offset = 0, limit = 100) {
+    const { store } = this.app;
+    const entries: {
+      id: string;
+      role: "user" | "assistant";
+      text: string;
+      createdAt: string;
+      status: string;
+      tasks: { id: string; status: string; definition: string; objective: string }[];
+    }[] = [];
+
+    const triggers = rows<{
+      id: string;
+      preview: string;
+      payload_ref: string;
+      status: string;
+      created_at: string;
+    }>(
+      store.db
+        .prepare(
+          `SELECT id, preview, payload_ref, status, created_at FROM triggers
+           WHERE source = 'console' ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+        )
+        .all(limit, offset),
+    );
+    for (const t of triggers) {
+      let text = t.preview;
+      try {
+        const payload = JSON.parse(
+          readFileSync(join(this.app.paths.root, t.payload_ref), "utf8"),
+        ) as { text?: string };
+        if (payload.text) text = payload.text;
+      } catch {
+        /* fall back to the preview */
+      }
+      const tasks = rows<{
+        id: string;
+        status: string;
+        objective: string;
+        definition: string;
+      }>(
+        store.db
+          .prepare(
+            "SELECT id, status, objective, definition FROM tasks WHERE origin_trigger_id = ? ORDER BY created_at",
+          )
+          .all(t.id),
+      ).map((task) => ({
+        id: task.id,
+        status: task.status,
+        objective: task.objective,
+        definition: (JSON.parse(task.definition) as { id?: string }).id ?? "worker",
+      }));
+      entries.push({
+        id: t.id,
+        role: "user",
+        text,
+        createdAt: t.created_at,
+        status: t.status,
+        tasks,
+      });
+    }
+
+    const since = entries.length ? entries[entries.length - 1]!.createdAt : "";
+    const deliveries = rows<{
+      id: string;
+      content: string;
+      status: string;
+      created_at: string;
+    }>(
+      store.db
+        .prepare(
+          `SELECT id, content, status, created_at FROM deliveries
+           WHERE channel = 'console' AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(since, limit),
+    );
+    for (const d of deliveries) {
+      entries.push({
+        id: d.id,
+        role: "assistant",
+        text: d.content,
+        createdAt: d.created_at,
+        status: d.status,
+        tasks: [],
+      });
+    }
+
+    entries.sort((a, b) =>
+      a.createdAt === b.createdAt
+        ? a.id < b.id
+          ? -1
+          : 1
+        : a.createdAt < b.createdAt
+          ? -1
+          : 1,
+    );
+    return {
+      entries,
+      routerActive:
+        store.runs.findActive("router") !== null ||
+        store.inbox.listPending("router").length > 0,
     };
   }
 

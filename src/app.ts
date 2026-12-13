@@ -200,6 +200,7 @@ export class App {
       config,
       this.paths,
       () => this.routerPrompt(),
+      this.delivery,
     );
     this.workerLoop = new WorkerLoop(
       this.store,

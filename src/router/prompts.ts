@@ -37,7 +37,17 @@ export function formatRouterBatch(input: {
     threadId?: string | null;
     preview: string;
   }[];
+  /** Recent console conversation turns, oldest first — gives follow-ups context. */
+  conversation?: { role: "user" | "assistant"; text: string }[];
 }): string {
+  const convo = input.conversation?.length
+    ? `\n\n## Recent conversation (oldest first)\n${input.conversation
+        .map(
+          (turn) =>
+            `- ${turn.role === "user" ? "user" : "router"}: ${JSON.stringify(turn.text.slice(0, 300))}`,
+        )
+        .join("\n")}`
+    : "";
   const tasks =
     input.openTasks.length === 0
       ? "(no open tasks)"
@@ -55,5 +65,5 @@ export function formatRouterBatch(input: {
     )
     .join("\n");
 
-  return `## Open tasks\n${tasks}\n\n## New inputs\n${msgs}`;
+  return `## Open tasks\n${tasks}\n\n## New inputs\n${msgs}${convo}`;
 }

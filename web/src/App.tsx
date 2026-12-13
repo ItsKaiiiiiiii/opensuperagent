@@ -12,7 +12,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
 } from "react";
 import {
   ActivityIcon,
@@ -37,7 +36,6 @@ import {
   ShieldCheckIcon,
   SquaresFourIcon,
   StackIcon,
-  TerminalWindowIcon,
   TrashIcon,
   WarningCircleIcon,
   XIcon,
@@ -64,6 +62,11 @@ import { WorkerEditor } from "./components/WorkerEditor";
 import { modelRef, useSettings } from "./lib/modelref";
 import { SetupWizard } from "./components/SetupWizard";
 import { LoginScreen } from "./components/LoginScreen";
+const ConsolePage = lazy(() =>
+  import("./pages/ConsolePage").then((module) => ({
+    default: module.ConsolePage,
+  })),
+);
 const SystemPage = lazy(() =>
   import("./pages/SystemPage").then((module) => ({
     default: module.SystemPage,
@@ -91,6 +94,7 @@ import {
 } from "./components/shared";
 type Page =
   | "overview"
+  | "console"
   | "tasks"
   | "router"
   | "workers"
@@ -108,6 +112,12 @@ const pages: {
     id: "overview",
     label: "nav.overview",
     icon: SquaresFourIcon,
+    group: "nav.groupWorkspace",
+  },
+  {
+    id: "console",
+    label: "nav.console",
+    icon: PaperPlaneTiltIcon,
     group: "nav.groupWorkspace",
   },
   {
@@ -206,14 +216,11 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [selection, setSelection] = useState<Selection>(null);
-  const [newRequest, setNewRequest] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<
     { definition: WorkerDefinition | null } | undefined
   >(undefined);
   const [query, setQuery] = useState("");
-  const [requestText, setRequestText] = useState("");
-  const [busy, setBusy] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<{
     text: string;
@@ -306,22 +313,6 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
     (id: string) => setSelection({ kind: "task", id }),
     [],
   );
-  async function submitRequest(e: FormEvent) {
-    e.preventDefault();
-    if (!requestText.trim() || busy) return;
-    setBusy(true);
-    try {
-      await api.createTask(requestText.trim());
-      setRequestText("");
-      setNewRequest(false);
-      notify(tr("shell.requestQueued"));
-      await refresh();
-    } catch (e) {
-      notify(String(e), true);
-    } finally {
-      setBusy(false);
-    }
-  }
   const currentNav = pages.find((p) => p.id === page);
   const title = tr(currentNav?.label ?? "nav.system");
   return (
@@ -477,7 +468,7 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
                     )}
                     action={
                       <Button
-                        onClick={() => setNewRequest(true)}
+                        onClick={() => (location.hash = "#console")}
                         className="primary-action"
                       >
                         <PlusIcon />
@@ -571,7 +562,7 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
                         tasks={data.tasks.slice(0, 5)}
                         onTask={openTask}
                         compact
-                        onCreate={() => setNewRequest(true)}
+                        onCreate={() => (location.hash = "#console")}
                       />
                     </section>
                     <section className="panel recent-events">
@@ -597,7 +588,7 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
                 <TasksPage
                   data={data}
                   onTask={openTask}
-                  onCreate={() => setNewRequest(true)}
+                  onCreate={() => (location.hash = "#console")}
                 />
               )}
               {page === "router" && (
@@ -798,6 +789,13 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
                   onTask={openTask}
                 />
               )}
+              {page === "console" && data && (
+                <ConsolePage
+                  data={data}
+                  onTask={(id) => setSelection({ kind: "task", id })}
+                  onChanged={() => void refresh()}
+                />
+              )}
               {page === "providers" && (
                 <Suspense
                   fallback={
@@ -845,64 +843,6 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
           notify={notify}
         />
       )}
-      <Dialog open={newRequest} onOpenChange={setNewRequest}>
-        <DialogContent className="request-dialog">
-          <DialogHeader>
-            <div className="object-icon orange">
-              <PlusIcon size={24} />
-            </div>
-            <DialogTitle>{tr("shell.requestTitle")}</DialogTitle>
-            <DialogDescription>
-              {tr("shell.requestDescription")}{" "}
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void submitRequest(e)}>
-            <textarea
-              autoFocus
-              aria-label={tr("shell.requestGoal")}
-              placeholder={tr(
-                "shell.requestPlaceholder",
-              )}
-              value={requestText}
-              onChange={(e) => setRequestText(e.target.value)}
-              required
-            />
-            <div className="request-route">
-              <span>
-                <TerminalWindowIcon size={16} />
-                Console
-              </span>
-              <ArrowRightIcon size={14} />
-              <span>
-                <ArrowsSplitIcon size={16} />
-                Router
-              </span>
-              <ArrowRightIcon size={14} />
-              <span>
-                <RobotIcon size={16} />
-                Worker
-              </span>
-            </div>
-            <div className="dialog-actions">
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => setNewRequest(false)}
-              >
-                {tr("shell.cancel")}{" "}
-              </Button>
-              <Button disabled={busy || !requestText.trim()} type="submit">
-                {busy ? (
-                  <CircleNotchIcon className="spin" />
-                ) : (
-                  <PaperPlaneTiltIcon />
-                )}
-                {tr("shell.requestSubmit")}{" "}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
       <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
         <DialogContent className="search-dialog">
           <DialogHeader>

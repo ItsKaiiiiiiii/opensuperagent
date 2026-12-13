@@ -43,6 +43,15 @@ export interface JournalEvent {
   payload: unknown;
   createdAt: string;
 }
+export type ChatEntry = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string;
+  status: string;
+  tasks: { id: string; status: string; definition: string; objective: string }[];
+};
+
 export interface Skill {
   name: string;
   description: string;
@@ -403,6 +412,10 @@ export const api = {
       method: "POST",
       body: "{}",
     }),
+  consoleChat: (offset = 0) =>
+    req<{ entries: ChatEntry[]; routerActive: boolean }>(
+      `/api/console/chat?offset=${offset}`,
+    ),
   createTask: (text: string) =>
     req("/api/tasks", { method: "POST", body: JSON.stringify({ text }) }),
   routerMessage: (text: string) =>
