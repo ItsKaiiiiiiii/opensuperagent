@@ -19,6 +19,7 @@ import {
   type ModelSelection,
 } from "../api";
 import { invalidateSettings } from "../lib/modelref";
+import { PROVIDER_PRESETS } from "../lib/presets";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -151,33 +152,11 @@ export function ModelSettings({ settings, profiles, onSaved }: Props) {
     </div>
   );
 }
-const presets = [
-  {
-    name: "自定义 / OpenAI Compatible",
-    url: "",
-    protocol: "openai-compatible",
-  },
-  {
-    name: "DeepSeek",
-    url: "https://api.deepseek.com",
-    protocol: "openai-compatible",
-  },
-  {
-    name: "OpenAI",
-    url: "https://api.openai.com/v1",
-    protocol: "openai-compatible",
-  },
-  {
-    name: "Anthropic",
-    url: "https://api.anthropic.com/v1",
-    protocol: "anthropic",
-  },
-  {
-    name: "Ollama",
-    url: "http://127.0.0.1:11434/v1",
-    protocol: "openai-compatible",
-  },
-] as const;
+const presets = PROVIDER_PRESETS.map((p) => ({
+  name: p.name,
+  url: p.baseUrl,
+  protocol: p.protocol,
+}))
 function providerUsageLabels(routing: ModelRouting, providerId: string): string[] {
   const labels: string[] = [];
   if (routing.router?.providerId === providerId) labels.push(tr("model.usageRouter"));
@@ -560,7 +539,7 @@ function ProviderEditor({
           >
             {presets.map((p, i) => (
               <option key={p.name} value={i}>
-                {tr(p.name)}
+                {p.name}
               </option>
             ))}
           </select>

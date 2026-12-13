@@ -3,7 +3,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync, statSync, readdirSync } from "node:fs";
 import { join, extname, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../app.js";
@@ -14,6 +14,7 @@ import { SettingsError } from "../settings/store.js";
 import { LlmClient } from "../llm/client.js";
 import { z, ZodError } from "zod";
 import { ConsoleView } from "./console-view.js";
+import { importDefinitionFile, importSkillDir } from "../catalog/index.js";
 
 type SseClient = { res: ServerResponse; id: string };
 
@@ -88,6 +89,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export class ApiServer {
   private readonly sseClients = new Set<SseClient>();
+  private readonly loginFailures = new Map<string, { count: number; until: number }>();
   private server: ReturnType<typeof createServer> | null = null;
   private readonly webRoot: string;
   private unsub: (() => void) | null = null;
@@ -196,6 +198,62 @@ export class ApiServer {
         return this.serveStatic(path, res);
       }
 
+      // Public bootstrap endpoints: setup status, account creation and login
+      // must be reachable before any session exists.
+      if (req.method === "GET" && path === "/api/setup/status") {
+        return json(res, 200, {
+          completed: this.app.settings.setupCompleted,
+          skipped: this.app.settings.setupSkipped,
+          hasOwner: !!this.app.settings.owner,
+          ready: this.app.settings.ready,
+        });
+      }
+      if (req.method === "POST" && path === "/api/setup/account") {
+        if (this.app.settings.owner)
+          throw new HttpError(409, "Owner account already exists");
+        const body = z
+          .object({
+            username: z.string().trim().min(1).max(60),
+            password: z.string().min(8).max(200),
+          })
+          .parse(await readJson(req));
+        this.app.settings.createOwner(body.username, body.password);
+        const session = this.app.settings.createSession();
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: "Owner account created during first-run setup",
+        });
+        return json(res, 200, session);
+      }
+      if (req.method === "POST" && path === "/api/auth/login") {
+        const ip = req.socket.remoteAddress ?? "unknown";
+        const failures = this.loginFailures.get(ip) ?? { count: 0, until: 0 };
+        if (failures.until > Date.now())
+          throw new HttpError(429, "Too many attempts; try again later");
+        const body = z
+          .object({
+            username: z.string().max(60),
+            password: z.string().max(200),
+          })
+          .parse(await readJson(req));
+        if (!this.app.settings.verifyOwner(body.username, body.password)) {
+          const count = failures.count + 1;
+          this.loginFailures.set(ip, {
+            count,
+            // 5+ failures back off exponentially, capped at 15 minutes.
+            until:
+              count >= 5
+                ? Date.now() + Math.min(900_000, 1000 * 2 ** (count - 4))
+                : 0,
+          });
+          throw new HttpError(401, "Invalid username or password");
+        }
+        this.loginFailures.delete(ip);
+        const session = this.app.settings.createSession();
+        return json(res, 200, session);
+      }
+
       if (!this.authorize(req, res)) return;
       if (["POST", "PUT", "DELETE", "PATCH"].includes(req.method ?? "")) {
         const origin = req.headers.origin;
@@ -206,6 +264,47 @@ export class ApiServer {
           !String(req.headers["content-type"]).startsWith("application/json")
         )
           throw new HttpError(415, "Use application/json");
+      }
+      if (req.method === "POST" && path === "/api/auth/logout") {
+        const header = req.headers.authorization ?? "";
+        const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+        this.app.settings.revokeSession(token);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === "GET" && path === "/api/auth/me")
+        return json(res, 200, { owner: this.app.settings.owner });
+      if (req.method === "POST" && path === "/api/setup/skip") {
+        const body = z.object({ step: z.string().trim().min(1).max(40) }).parse(await readJson(req));
+        return json(res, 200, this.app.settings.skipSetup(body.step));
+      }
+      if (req.method === "POST" && path === "/api/setup/complete") {
+        const result = this.app.settings.completeSetup();
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: "First-run setup completed",
+        });
+        return json(res, 200, result);
+      }
+      // Import selected seed definitions/skills into the catalog. The seed
+      // ships with the package; missing seeds simply import nothing.
+      if (req.method === "POST" && path === "/api/seed/catalog") {
+        const body = z
+          .object({
+            definitions: z.array(z.string().max(60)).max(50).default([]),
+            skills: z.array(z.string().max(80)).max(50).default([]),
+          })
+          .parse(await readJson(req));
+        const result = importSeedSelection(body.definitions, body.skills, this.app);
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: `Seed catalog imported (${result.definitions.length} workers, ${result.skills.length} skills)`,
+        });
+        return json(res, 200, result);
+      }
+      if (req.method === "GET" && path === "/api/seed/catalog") {
+        return json(res, 200, seedCatalog());
       }
       if (req.method === "GET" && path === "/api/settings")
         return json(res, 200, this.app.settings.snapshot());
@@ -718,19 +817,35 @@ export class ApiServer {
     const host = req.socket.localAddress ?? "";
     const isLoopback =
       host === "127.0.0.1" || host === "::1" || host === "::ffff:127.0.0.1";
-    const token = this.app.config.console.admin_token;
-    if (isLoopback && !token) return true;
-    if (!token) {
-      json(res, 403, { error: "admin token required for non-loopback" });
-      return false;
-    }
+    const adminToken = this.app.config.console.admin_token;
     const header = req.headers.authorization ?? "";
-    const got = header.startsWith("Bearer ") ? header.slice(7) : "";
-    if (got !== token) {
+    let got = header.startsWith("Bearer ") ? header.slice(7) : "";
+    if (!got && req.url) {
+      // EventSource cannot send headers; the SSE stream accepts the token
+      // as a query parameter instead. Everything else stays header-only.
+      const path = req.url.split("?")[0]!;
+      if (path === "/api/events")
+        got = new URL(req.url, "http://localhost").searchParams.get("token") ?? "";
+    }
+    // Owner sessions are the primary credential after first-run setup.
+    if (got && this.app.settings.validSession(got)) return true;
+    // The legacy admin token stays as a headless/automation escape hatch.
+    if (adminToken && got === adminToken) return true;
+    const hasOwner = !!this.app.settings.owner;
+    if (!hasOwner) {
+      // Bootstrap window before the wizard creates the account: keep the
+      // original loopback convenience so the wizard is reachable locally.
+      if (isLoopback && !adminToken) return true;
+      if (!adminToken) {
+        json(res, 403, { error: "admin token required for non-loopback" });
+        return false;
+      }
       json(res, 401, { error: "unauthorized" });
       return false;
     }
-    return true;
+    // Once the owner exists, login is required everywhere — loopback included.
+    json(res, 401, { error: "unauthorized" });
+    return false;
   }
 }
 
@@ -775,4 +890,83 @@ async function readJson(
 ): Promise<Record<string, unknown>> {
   const raw = await readBody(req);
   return raw.length ? parseBody(raw) : {};
+}
+
+const SEED_ROOT = resolve(__dirname, "..", "..", "seed");
+
+/** Catalog of importable seed entries, for the setup wizard. */
+function seedCatalog(): {
+  definitions: { id: string; description: string; skills: string[] }[];
+  skills: { name: string; description: string }[];
+} {
+  const definitions: { id: string; description: string; skills: string[] }[] = [];
+  const skills: { name: string; description: string }[] = [];
+  try {
+    for (const file of readdirSync(join(SEED_ROOT, "definitions"))) {
+      if (!file.endsWith(".json")) continue;
+      try {
+        const spec = JSON.parse(
+          readFileSync(join(SEED_ROOT, "definitions", file), "utf8"),
+        ) as { id?: string; description?: string; skills?: string[] };
+        if (spec.id)
+          definitions.push({
+            id: spec.id,
+            description: spec.description ?? "",
+            skills: Array.isArray(spec.skills) ? spec.skills : [],
+          });
+      } catch {
+        /* skip broken seeds */
+      }
+    }
+  } catch {
+    /* no seed shipped */
+  }
+  try {
+    for (const name of readdirSync(join(SEED_ROOT, "skills"))) {
+      const dir = join(SEED_ROOT, "skills", name);
+      if (!statSync(dir).isDirectory()) continue;
+      let description = "";
+      try {
+        const raw = readFileSync(join(dir, "SKILL.md"), "utf8");
+        description = raw.match(/^description:\s*(.+)$/m)?.[1]?.trim() ?? "";
+      } catch {
+        /* no SKILL.md */
+      }
+      skills.push({ name, description });
+    }
+  } catch {
+    /* no seed shipped */
+  }
+  definitions.sort((a, b) => a.id.localeCompare(b.id));
+  skills.sort((a, b) => a.name.localeCompare(b.name));
+  return { definitions, skills };
+}
+
+function importSeedSelection(
+  definitionIds: string[],
+  skillNames: string[],
+  app: App,
+): { definitions: string[]; skills: string[] } {
+  const available = seedCatalog();
+  const definitions: string[] = [];
+  const skills: string[] = [];
+  for (const id of definitionIds) {
+    if (!available.definitions.some((d) => d.id === id)) continue;
+    try {
+      importDefinitionFile(app.store, join(SEED_ROOT, "definitions", `${id}.json`));
+      definitions.push(id);
+    } catch {
+      // A broken seed file must not fail the whole wizard.
+    }
+  }
+  for (const name of skillNames) {
+    if (!available.skills.some((sk) => sk.name === name)) continue;
+    try {
+      importSkillDir(app.store, join(SEED_ROOT, "skills", name));
+      skills.push(name);
+    } catch {
+      // same
+    }
+  }
+  return { definitions, skills };
 }

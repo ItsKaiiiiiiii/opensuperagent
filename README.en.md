@@ -20,11 +20,13 @@ opensuperagent init
 opensuperagent serve
 ```
 
-Open [http://127.0.0.1:7420](http://127.0.0.1:7420). On **Providers** in the sidebar (the same configuration as System settings → Models and Provider), add a provider, API key, and model, then configure Router and Worker routes. Submit your first task from the console.
+Open [http://127.0.0.1:7420](http://127.0.0.1:7420). A first-run wizard greets you: create the owner account (sign-in is required locally afterwards), connect a model provider and a message channel, and pick the Workers and Skills to import — everything except the account step can be skipped and finished later.
+
+Other auth options: headless installs may set `OPENSUPERAGENT_SETUP_SKIP=1` to skip the wizard and keep using `console.admin_token`. If you forget the password, stop the server and run `opensuperagent passwd` to reset it.
 
 ## Make it yours
 
-Start with 10 Workers and 13 Skills covering development, testing, review, documentation, data analysis, and more. Add your own roles and working methods:
+Start with 10 Workers and 13 Skills as an optional seed catalog (picked during the wizard or created in the console) covering development, testing, review, documentation, data analysis, and more. Add your own roles and working methods:
 
 | Extension | Start here |
 | --- | --- |

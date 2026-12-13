@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { LlmConfig } from "../llm/types.js";
 
@@ -91,12 +92,30 @@ export const AdaptersSchema = z.object({
   webhook: WebhookSchema.prefault({}),
 });
 export type AdaptersConfig = z.infer<typeof AdaptersSchema>;
+const OwnerSchema = z.object({
+  username: z.string().trim().min(1).max(60),
+  /** scrypt hash as N:r:salt:hash hex; never leaves the server. */
+  passwordHash: z.string(),
+  createdAt: z.string(),
+});
+const SessionSchema = z.object({
+  token: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+});
+const SetupSchema = z.object({
+  completed: z.boolean().default(false),
+  skipped: z.array(z.string()).default([]),
+});
 const Schema = z.object({
   version: z.literal(1).default(1),
   revision: z.number().int().default(0),
   providers: z.array(ProviderSchema).default([]),
   routing: RoutingSchema.default({ router: null, worker: null, profiles: {} }),
   adapters: AdaptersSchema.prefault({}),
+  owner: OwnerSchema.nullable().default(null),
+  sessions: z.array(SessionSchema).default([]),
+  setup: SetupSchema.prefault({}),
 });
 type Settings = z.infer<typeof Schema>;
 const secretFields = {
@@ -171,6 +190,11 @@ export class SettingsStore {
       })),
       routing: this.routing,
       adapters,
+      owner: this.owner,
+      setup: {
+        completed: this.setupCompleted,
+        skipped: this.setupSkipped,
+      },
     };
   }
   provider(id: string): Provider {
@@ -318,9 +342,123 @@ export class SettingsStore {
       maxTokens: provider.maxTokens,
     };
   }
+  get owner(): { username: string; createdAt: string } | null {
+    const owner = this.state.owner;
+    return owner ? { username: owner.username, createdAt: owner.createdAt } : null;
+  }
+
+  /** True once the first-run wizard is done or bypassed for headless installs. */
+  get setupCompleted(): boolean {
+    return (
+      this.state.setup.completed ||
+      process.env.OPENSUPERAGENT_SETUP_SKIP === "1"
+    );
+  }
+
+  get setupSkipped(): string[] {
+    return [...this.state.setup.skipped];
+  }
+
+  createOwner(username: string, password: string) {
+    if (this.state.owner)
+      throw new SettingsError("Owner account already exists", 409);
+    if (password.length < 8)
+      throw new SettingsError("Password must be at least 8 characters");
+    if (!/^[a-zA-Z0-9_.-]{1,60}$/.test(username))
+      throw new SettingsError("Username must be alphanumeric, dash, dot or underscore");
+    const salt = randomBytes(16).toString("hex");
+    const hash = scryptSync(password, salt, 32).toString("hex");
+    const next = structuredClone(this.state);
+    next.owner = {
+      username,
+      passwordHash: `scrypt:${salt}:${hash}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.commit(next);
+    return this.owner!;
+  }
+
+  /** Offline password reset for the CLI; owner must already exist. */
+  resetPassword(password: string): void {
+    if (!this.state.owner) throw new SettingsError("No owner account", 404);
+    if (password.length < 8)
+      throw new SettingsError("Password must be at least 8 characters");
+    const salt = randomBytes(16).toString("hex");
+    const hash = scryptSync(password, salt, 32).toString("hex");
+    const next = structuredClone(this.state);
+    next.owner = { ...next.owner!, passwordHash: `scrypt:${salt}:${hash}` };
+    next.sessions = [];
+    this.commit(next);
+  }
+
+  verifyOwner(username: string, password: string): boolean {
+    const owner = this.state.owner;
+    if (!owner || owner.username !== username) return false;
+    const [, salt, hash] = owner.passwordHash.split(":");
+    const candidate = scryptSync(password, salt!, 32);
+    const expected = Buffer.from(hash!, "hex");
+    return candidate.length === expected.length && timingSafeEqual(candidate, expected);
+  }
+
+  createSession(ttlMs = 7 * 24 * 3600 * 1000): { token: string; expiresAt: string } {
+    this.pruneSessions();
+    const now = Date.now();
+    const session = {
+      token: randomBytes(32).toString("hex"),
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + ttlMs).toISOString(),
+    };
+    const next = structuredClone(this.state);
+    next.sessions.push(session);
+    this.commit(next);
+    return { token: session.token, expiresAt: session.expiresAt };
+  }
+
+  validSession(token: string): boolean {
+    if (!token) return false;
+    this.pruneSessions();
+    return this.state.sessions.some(
+      (session) => session.token === token && Date.parse(session.expiresAt) > Date.now(),
+    );
+  }
+
+  revokeSession(token: string): void {
+    const next = structuredClone(this.state);
+    next.sessions = next.sessions.filter((session) => session.token !== token);
+    this.commit(next);
+  }
+
+  private pruneSessions(): void {
+    const alive = this.state.sessions.filter(
+      (session) => Date.parse(session.expiresAt) > Date.now(),
+    );
+    if (alive.length !== this.state.sessions.length) {
+      const next = structuredClone(this.state);
+      next.sessions = alive;
+      this.commit(next);
+    }
+  }
+
+  skipSetup(step: string) {
+    const next = structuredClone(this.state);
+    if (!next.setup.skipped.includes(step)) next.setup.skipped.push(step);
+    this.commit(next);
+    return { completed: next.setup.completed, skipped: [...next.setup.skipped] };
+  }
+
+  completeSetup() {
+    if (!this.state.owner)
+      throw new SettingsError("Create the owner account first", 409);
+    const next = structuredClone(this.state);
+    next.setup.completed = true;
+    this.commit(next);
+    return { completed: true, skipped: [...next.setup.skipped] };
+  }
+
   redact(message: string): string {
     let result = message;
     const secrets = [
+      ...this.state.sessions.map((session) => session.token),
       ...this.state.providers.map((p) => p.apiKey),
       ...Object.entries(secretFields).flatMap(([name, keys]) =>
         keys.map(

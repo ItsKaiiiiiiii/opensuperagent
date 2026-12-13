@@ -176,11 +176,11 @@ export class ApiError extends Error {
   }
 }
 export function getToken() {
-  return sessionStorage.getItem("osa-token") ?? "";
+  return localStorage.getItem("osa-token") ?? "";
 }
 export function setToken(token: string) {
-  if (token) sessionStorage.setItem("osa-token", token);
-  else sessionStorage.removeItem("osa-token");
+  if (token) localStorage.setItem("osa-token", token);
+  else localStorage.removeItem("osa-token");
 }
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
@@ -198,9 +198,10 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     };
     throw new ApiError(
       res.status,
-      res.status === 401
-        ? tr("api.tokenRequired")
-        : body.error || tr("api.requestFailed", { v0: res.status }),
+      body.error ||
+        (res.status === 401
+          ? tr("api.tokenRequired")
+          : tr("api.requestFailed", { v0: res.status })),
     );
   }
   return res.json() as Promise<T>;
@@ -250,7 +251,46 @@ export interface FeishuConnectionStatus {
   receivedEvents: number;
   ignoredEvents: number;
 }
+export interface SetupStatus {
+  completed: boolean;
+  skipped: string[];
+  hasOwner: boolean;
+  ready: boolean;
+}
 export const api = {
+  setupStatus: () => req<SetupStatus>("/api/setup/status"),
+  setupAccount: (account: { username: string; password: string }) =>
+    req<{ token: string; expiresAt: string }>("/api/setup/account", {
+      method: "POST",
+      body: JSON.stringify(account),
+    }),
+  setupSkip: (step: string) =>
+    req<{ completed: boolean; skipped: string[] }>("/api/setup/skip", {
+      method: "POST",
+      body: JSON.stringify({ step }),
+    }),
+  setupComplete: () =>
+    req<{ completed: boolean }>("/api/setup/complete", {
+      method: "POST",
+      body: "{}",
+    }),
+  login: (credentials: { username: string; password: string }) =>
+    req<{ token: string; expiresAt: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(credentials),
+    }),
+  logout: () => req<{ ok: boolean }>("/api/auth/logout", { method: "POST", body: "{}" }),
+  authMe: () => req<{ owner: { username: string; createdAt: string } | null }>("/api/auth/me"),
+  seedCatalog: () =>
+    req<{
+      definitions: { id: string; description: string; skills: string[] }[];
+      skills: { name: string; description: string }[];
+    }>("/api/seed/catalog"),
+  importSeed: (selection: { definitions?: string[]; skills?: string[] }) =>
+    req<{ definitions: string[]; skills: string[] }>("/api/seed/catalog", {
+      method: "POST",
+      body: JSON.stringify(selection),
+    }),
   resolveDelivery: (id: string, status: "sent" | "failed") =>
     req(`/api/deliveries/${id}/resolve`, {
       method: "POST",
@@ -384,8 +424,10 @@ export function subscribeEvents(
   onEvent: () => void,
   onState: (connected: boolean) => void,
 ): () => void {
-  if (getToken()) return () => {};
-  const es = new EventSource("/api/events");
+  const token = getToken();
+  const es = new EventSource(
+    token ? `/api/events?token=${encodeURIComponent(token)}` : "/api/events",
+  );
   es.addEventListener("ready", () => {
     onState(true);
     onEvent();

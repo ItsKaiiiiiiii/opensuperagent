@@ -46,9 +46,9 @@ import {
   api,
   ApiError,
   getToken,
-  setToken,
   subscribeEvents,
   type Overview,
+  type SetupStatus,
   type WorkerDefinition,
 } from "./api";
 import { Button } from "./components/ui/button";
@@ -62,6 +62,8 @@ import {
 import { DetailPanel, type Selection } from "./components/Details";
 import { WorkerEditor } from "./components/WorkerEditor";
 import { modelRef, useSettings } from "./lib/modelref";
+import { SetupWizard } from "./components/SetupWizard";
+import { LoginScreen } from "./components/LoginScreen";
 const SystemPage = lazy(() =>
   import("./pages/SystemPage").then((module) => ({
     default: module.SystemPage,
@@ -152,8 +154,53 @@ function initialPage(): Page {
     : "overview";
 }
 export default function App() {
+  const [setup, setSetup] = useState<SetupStatus | null>(null);
+  const [authed, setAuthed] = useState(() => !!getToken());
+  const [booted, setBooted] = useState(false);
+
+  useEffect(() => {
+    void api
+      .setupStatus()
+      .then((status) => setSetup(status))
+      .catch(() => setSetup({ completed: true, skipped: [], hasOwner: false, ready: false }))
+      .finally(() => setBooted(true));
+  }, []);
+
+  if (!booted || !setup) {
+    return (
+      <div className="page-loading setup-loading">
+        <CircleNotchIcon className="spin" size={26} />
+      </div>
+    );
+  }
+  if (!setup.completed) {
+    return (
+      <SetupWizard
+        status={setup}
+        onDone={() => {
+          setSetup({ ...setup, completed: true });
+          setAuthed(true);
+        }}
+      />
+    );
+  }
+  // Legacy headless installs without an owner keep the pre-account behavior.
+  if (setup.hasOwner && !authed) {
+    return <LoginScreen onLogin={() => setAuthed(true)} />;
+  }
+  return <Shell onAuthLost={() => setAuthed(false)} />;
+}
+
+function Shell({ onAuthLost }: { onAuthLost: () => void }) {
   useLocale();
   const settings = useSettings();
+  const [ownerName, setOwnerName] = useState("");
+  useEffect(() => {
+    void api
+      .authMe()
+      .then((me) => setOwnerName(me.owner?.username ?? ""))
+      .catch(() => setOwnerName(""));
+  }, []);
   const [page, setPage] = useState<Page>(initialPage);
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState("");
@@ -168,9 +215,6 @@ export default function App() {
   const [requestText, setRequestText] = useState("");
   const [busy, setBusy] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [tokenOpen, setTokenOpen] = useState(false);
-  const [tokenInput, setTokenInput] = useState(getToken);
-  const [authVersion, setAuthVersion] = useState(0);
   const [toast, setToast] = useState<{
     text: string;
     error?: boolean;
@@ -196,13 +240,13 @@ export default function App() {
       if (mounted.current) {
         setError(e instanceof Error ? e.message : String(e));
         setConnected(false);
-        if (e instanceof ApiError && e.status === 401) setTokenOpen(true);
+        if (e instanceof ApiError && e.status === 401) onAuthLost();
       }
     } finally {
       fetching.current = false;
       if (mounted.current) setRefreshing(false);
     }
-  }, []);
+  }, [onAuthLost]);
   useEffect(() => {
     mounted.current = true;
     void Promise.resolve().then(refresh);
@@ -218,7 +262,7 @@ export default function App() {
       clearInterval(interval);
       clearTimeout(timeout);
     };
-  }, [refresh, authVersion]);
+  }, [refresh]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 4500);
@@ -302,7 +346,6 @@ export default function App() {
           </span>
           <span>
             <strong>OpenSuperAgent</strong>
-            <small>{tr("nav.tagline")}</small>
           </span>
         </a>
         <nav aria-label={tr("nav.main")}>
@@ -328,6 +371,11 @@ export default function App() {
                         {data?.skills.length ?? 0}
                       </span>
                     )}
+                    {item.id === "workers" && (
+                      <span className="nav-number">
+                        {data?.definitions.length ?? 0}
+                      </span>
+                    )}
                   </a>
                 ))}
             </div>
@@ -342,12 +390,12 @@ export default function App() {
             {tr("nav.system")}{" "}
           </a>
           <div className="sidebar-user">
-            <span className="user-avatar">T</span>
-            <span>
-              <b>{tr("nav.owner")}</b>
-              <small>{tr("nav.localAdmin")}</small>
+            <span className="user-avatar">
+              {(ownerName || tr("nav.owner")).slice(0, 1).toUpperCase()}
             </span>
-            <ShieldCheckIcon size={17} />
+            <span>
+              <b>{ownerName || tr("nav.owner")}</b>
+            </span>
           </div>
         </div>
       </aside>
@@ -392,7 +440,9 @@ export default function App() {
             >
               <ArrowClockwiseIcon className={refreshing ? "spin" : ""} />
             </Button>
-            <span className="user-avatar small">T</span>
+            <span className="user-avatar small">
+              {(ownerName || tr("nav.owner")).slice(0, 1).toUpperCase()}
+            </span>
           </div>
         </header>
         <main id="main" className="main-content">
@@ -406,13 +456,6 @@ export default function App() {
                 onClick={() => void refresh()}
               >
                 {tr("shell.retry")}{" "}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setTokenOpen(true)}
-              >
-                {tr("shell.tokenSet")}{" "}
               </Button>
             </div>
           )}
@@ -770,10 +813,7 @@ export default function App() {
                     <div className="loading-state">{tr("shell.loading")}</div>
                   }
                 >
-                  <SystemPage
-                    data={data}
-                    openToken={() => setTokenOpen(true)}
-                  />
+                  <SystemPage data={data} />
                 </Suspense>
               )}
             </>
@@ -961,39 +1001,6 @@ export default function App() {
               {" "}{tr("shell.searchEsc")}{" "}
             </p>
           </div>
-        </DialogContent>
-      </Dialog>
-      <Dialog open={tokenOpen} onOpenChange={setTokenOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{tr("shell.tokenTitle")}</DialogTitle>
-            <DialogDescription>
-              {tr("shell.tokenDescription")}{" "}
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setToken(tokenInput.trim());
-              setTokenOpen(false);
-              setAuthVersion((v) => v + 1);
-            }}
-          >
-            <label className="field-label" htmlFor="admin-token">
-              Admin Token
-            </label>
-            <input
-              className="text-input"
-              id="admin-token"
-              type="password"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              autoComplete="off"
-            />
-            <div className="dialog-actions">
-              <Button type="submit">{tr("shell.tokenSubmit")}</Button>
-            </div>
-          </form>
         </DialogContent>
       </Dialog>
       {toast && (

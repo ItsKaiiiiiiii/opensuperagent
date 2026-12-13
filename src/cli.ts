@@ -6,7 +6,9 @@ import { loadConfig, discoverConfigPath, defaultConfigDir } from "./config.js";
 import { BackendSelectionError } from "./execution/backend/index.js";
 import { DataPaths } from "./paths.js";
 import { Store } from "./storage/index.js";
-import { importSeed, importDefinitionFile, importSkillDir } from "./catalog/index.js";
+import { SettingsStore } from "./settings/store.js";
+import { InstanceLock } from "./instance-lock.js";
+import { importDefinitionFile, importSkillDir } from "./catalog/index.js";
 import { ensureDataDirs, App } from "./app.js";
 import { ApiServer } from "./api/index.js";
 
@@ -30,6 +32,9 @@ async function main(): Promise<void> {
       break;
     case "init":
       await cmdInit(args);
+      break;
+    case "passwd":
+      await cmdPasswd(args);
       break;
     case "serve":
       await cmdServe(args);
@@ -55,7 +60,8 @@ function printHelp(): void {
   console.log(`opensuperagent <command>
 
 Commands:
-  init [--config path]     Create data dirs, migrate schema, import seed
+  init [--config path]     Create data dirs and migrate schema
+  passwd [--config path]   Reset the owner account password
   serve [--config path]    Start main process (API + loops)
   def import <file.json>   Import a worker definition
   def export <id>          Print definition JSON
@@ -92,13 +98,52 @@ async function cmdInit(args: string[]): Promise<void> {
   const paths = new DataPaths(config.instance.data_root);
   const store = Store.open(paths.stateDb);
 
-  const seedRoot = join(ROOT, "seed");
-  const imported = importSeed(store, seedRoot);
   console.log(`Data root: ${paths.root}`);
-  console.log(`Definitions: ${imported.definitions.join(", ") || "(none)"}`);
-  console.log(`Skills: ${imported.skills.join(", ") || "(none)"}`);
+  console.log(
+    "Start `opensuperagent serve` and open the console to complete the first-run wizard.",
+  );
   store.close();
   console.log("Init complete.");
+}
+
+async function cmdPasswd(args: string[]): Promise<void> {
+  const config = loadConfig(configPathFromArgs(args));
+  const settings = new SettingsStore(
+    new DataPaths(config.instance.data_root).root,
+    null,
+  );
+  if (!settings.owner) throw new Error("No owner account yet");
+  // The running server holds settings in memory and would overwrite an
+  // offline reset on its next write, so refuse while the instance is up.
+  const probeLock = new InstanceLock(new DataPaths(config.instance.data_root).instanceLock);
+  let running = false;
+  try {
+    probeLock.acquire();
+    probeLock.release();
+  } catch {
+    running = true;
+  }
+  if (running)
+    throw new Error("Stop the running opensuperagent serve process first");
+  const password = args[0] ?? (await promptPassword());
+  settings.resetPassword(password);
+  console.log(`Password reset for ${settings.owner.username}; all sessions revoked.`);
+}
+
+function promptPassword(): Promise<string> {
+  return new Promise((resolvePromise) => {
+    process.stdout.write("New password (min 8 chars): ");
+    const chunks: Buffer[] = [];
+    process.stdin.resume();
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => {
+      chunks.push(Buffer.from(chunk));
+      if (String(chunk).includes("\n")) {
+        process.stdin.pause();
+        resolvePromise(Buffer.concat(chunks).toString("utf8").trim());
+      }
+    });
+  });
 }
 
 async function cmdServe(args: string[]): Promise<void> {

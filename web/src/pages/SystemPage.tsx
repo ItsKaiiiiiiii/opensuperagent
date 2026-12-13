@@ -2,6 +2,7 @@ import { t as tr, useLocale } from "../i18n";
 import { useEffect, useState } from "react";
 import {
   api,
+  setToken,
   type Overview,
   type RuntimeSettings,
   type SystemInfo,
@@ -15,13 +16,7 @@ import { Button } from "../components/ui/button";
 import { ModelSettings } from "../components/ModelSettings";
 import { AdapterSettings } from "../components/AdapterSettings";
 import { PageHeading } from "../components/shared";
-export function SystemPage({
-  data,
-  openToken,
-}: {
-  data: Overview;
-  openToken: () => void;
-}) {
+export function SystemPage({ data }: { data: Overview }) {
   useLocale();
   const [tab, setTab] = useState("runtime");
   const [settings, setSettings] = useState<RuntimeSettings | null>(null);
@@ -141,8 +136,19 @@ export function SystemPage({
             <p className="muted">
               {tr("system.tokenNote")}
             </p>
-            <Button variant="outline" onClick={openToken}>
-              {tr("system.tokenManage")}{" "}
+            <Button
+              variant="outline"
+              onClick={() => {
+                void api
+                  .logout()
+                  .catch(() => undefined)
+                  .finally(() => {
+                    setToken("");
+                    location.reload();
+                  });
+              }}
+            >
+              {tr("system.logout")}{" "}
               <ArrowUpRightIcon />
             </Button>
             <dl>

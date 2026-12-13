@@ -142,12 +142,11 @@ for (const selected of ["explicit", "environment", "local", "global"] as const) 
     for (const [name, root] of Object.entries(roots)) {
       assert.equal(existsSync(join(root, "state.sqlite")), name === selected, name);
     }
+    // init no longer imports the seed catalog; the first-run wizard
+    // imports selected entries through the API instead.
     const skills = f.run(["skill", "list", ...flags]);
     assert.equal(skills.status, 0, skills.stderr);
-    assert.match(skills.stdout, /^api-contract\t/m);
-    const definition = f.run(["def", "export", "coding", ...flags]);
-    assert.equal(definition.status, 0, definition.stderr);
-    assert.equal(JSON.parse(definition.stdout).id, "coding");
+    assert.doesNotMatch(skills.stdout, /^api-contract\t/m);
   });
 }
 

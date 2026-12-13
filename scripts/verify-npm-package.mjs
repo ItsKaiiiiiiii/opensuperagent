@@ -98,6 +98,22 @@ try {
   });
   assert.equal(init.status, 0, init.stderr);
   assert.match(init.stdout, /Init complete/);
+  // init no longer bulk-imports the seed catalog (the first-run wizard
+  // does it selectively); import what the smoke test needs explicitly,
+  // which also exercises the def/skill import commands.
+  for (const [cmd, target] of [
+    ["def", join(installed, "seed/definitions/coding.json")],
+    ["skill", join(installed, "seed/skills/git-workflow")],
+    ["skill", join(installed, "seed/skills/test-driven-fix")],
+    ["skill", join(installed, "seed/skills/code-review-checklist")],
+  ]) {
+    const imported = spawnSync(bin, [cmd, "import", target, "--config", configPath], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(imported.status, 0, imported.stderr);
+  }
   let output = "";
   child = spawn(bin, ["serve", "--config", configPath], { cwd: root, env });
   child.stdout.on("data", (b) => {
