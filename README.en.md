@@ -1,18 +1,18 @@
 # OpenSuperAgent
 
-**An open-source implementation of DeepSeek's Super-agent design.**
+**A self-hosted platform of 24/7 cloud agents for enterprise teams.**
 
 [English](README.en.md) | [简体中文](README.md)
 
-Inspired by the DeepSeek Harness team's [Super-agent Design Exploration: Toward More Autonomous Agent Systems](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg), I build OpenSuperAgent: a self-hosted, open-source implementation of the Super-agent concept.
+OpenSuperAgent is inspired by the DeepSeek Harness team's [Super-agent Design Exploration: Toward More Autonomous Agent Systems](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg) — one entry point that picks up messages, keeps track of each task's context, and moves multiple jobs forward in parallel. We turned that concept into an open-source platform any enterprise can self-host: teammates hand work to agents anytime through Feishu, Discord, Telegram, or GitHub, and the agents stay online 24/7 — accepting, executing, and reporting progress continuously.
 
-The goal: an agent that picks up messages from your workflow, keeps track of each task, and moves multiple jobs forward. Give it a goal, add direction along the way, and check in to review progress and results.
+Give it a goal, add direction along the way, and check in to review progress and results. The agents never clock out, so your team never has to wait.
 
 The project is still in its early stages. Join in to explore and improve it.
 
 ## Try it
 
-Requires **Node.js >= 22.13.0** and access to a model API.
+Requires **Node.js >= 22.19.0** and access to a model API.
 
 ```sh
 npm install -g opensuperagent

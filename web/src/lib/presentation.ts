@@ -35,6 +35,8 @@ export const sourceLabels: Record<string, string> = {
   feishu: "source.feishu",
   github: "source.github",
   webhook: "source.webhook",
+  discord: "source.discord",
+  telegram: "source.telegram",
   system: "source.system",
 };
 export function time(value: string | null, full = false) {

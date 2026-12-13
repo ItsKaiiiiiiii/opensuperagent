@@ -57,7 +57,8 @@ export async function fetchJson(
   url: string,
   init: RequestInit = {},
 ): Promise<any> {
-  const response = await fetch(url, {
+  const { channelFetch } = await import("./proxy.js");
+  const response = await channelFetch(url, {
     ...init,
     redirect: "error",
     signal: init.signal ?? AbortSignal.timeout(15000),

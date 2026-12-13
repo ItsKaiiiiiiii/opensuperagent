@@ -1,5 +1,6 @@
 import { t as tr, useLocale } from "./i18n";
 import { LanguageSelector } from "./components/LanguageSelector";
+import { AboutDialog } from "./components/AboutDialog";
 import { ConnectionsPage } from "./pages/ConnectionsPage";
 import { SkillsPage } from "./pages/SkillsPage";
 import { TasksPage } from "./pages/TasksPage";
@@ -39,9 +40,12 @@ import {
   TrashIcon,
   WarningCircleIcon,
   XIcon,
+  SignOutIcon,
+  InfoIcon,
 } from "@phosphor-icons/react";
 import {
   api,
+  setToken,
   ApiError,
   getToken,
   subscribeEvents,
@@ -205,6 +209,35 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
   useLocale();
   const settings = useSettings();
   const [ownerName, setOwnerName] = useState("");
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const close = (e: MouseEvent) => {
+      if (!userMenuRef.current?.contains(e.target as Node)) setUserMenuOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUserMenuOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [userMenuOpen]);
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await api.logout().catch(() => {});
+    } finally {
+      setToken("");
+      onAuthLost();
+    }
+  };
   useEffect(() => {
     void api
       .authMe()
@@ -380,14 +413,6 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
             <GearSixIcon size={19} />
             {tr("nav.system")}{" "}
           </a>
-          <div className="sidebar-user">
-            <span className="user-avatar">
-              {(ownerName || tr("nav.owner")).slice(0, 1).toUpperCase()}
-            </span>
-            <span>
-              <b>{ownerName || tr("nav.owner")}</b>
-            </span>
-          </div>
         </div>
       </aside>
       <div className="main-shell">
@@ -431,10 +456,55 @@ function Shell({ onAuthLost }: { onAuthLost: () => void }) {
             >
               <ArrowClockwiseIcon className={refreshing ? "spin" : ""} />
             </Button>
-            <span className="user-avatar small">
-              {(ownerName || tr("nav.owner")).slice(0, 1).toUpperCase()}
-            </span>
+            <div className="user-menu" ref={userMenuRef}>
+              <button
+                type="button"
+                className="user-avatar small user-menu-trigger"
+                aria-label={tr("shell.accountMenu")}
+                aria-expanded={userMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setUserMenuOpen((v) => !v)}
+              >
+                {(ownerName || tr("nav.owner")).slice(0, 1).toUpperCase()}
+              </button>
+              {userMenuOpen && (
+                <div className="user-menu-pop" role="menu">
+                  <div className="user-menu-head">
+                    <span className="user-avatar small">
+                      {(ownerName || tr("nav.owner")).slice(0, 1).toUpperCase()}
+                    </span>
+                    <div>
+                      <b>{ownerName || tr("nav.owner")}</b>
+                      <small>{tr("shell.accountOwner")}</small>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="user-menu-item"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setAboutOpen(true);
+                    }}
+                  >
+                    <InfoIcon size={15} />
+                    {tr("shell.about")}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="user-menu-item danger"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout()}
+                  >
+                    <SignOutIcon size={15} />
+                    {loggingOut ? tr("shell.loggingOut") : tr("shell.logout")}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
+          <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
         </header>
         <main id="main" className="main-content">
           {error && (

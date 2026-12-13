@@ -4,7 +4,6 @@ import {
   api,
   setToken,
   type Overview,
-  type RuntimeSettings,
   type SystemInfo,
 } from "../api";
 import {
@@ -13,28 +12,9 @@ import {
   ArrowUpRightIcon,
 } from "@phosphor-icons/react";
 import { Button } from "../components/ui/button";
-import { ModelSettings } from "../components/ModelSettings";
-import { AdapterSettings } from "../components/AdapterSettings";
 import { PageHeading } from "../components/shared";
 export function SystemPage({ data }: { data: Overview }) {
   useLocale();
-  const [tab, setTab] = useState("runtime");
-  const [settings, setSettings] = useState<RuntimeSettings | null>(null);
-  const [settingsError, setSettingsError] = useState("");
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .settings()
-      .then((s) => {
-        if (!cancelled) setSettings(s);
-      })
-      .catch((e) => {
-        if (!cancelled) setSettingsError(String(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -63,42 +43,7 @@ export function SystemPage({ data }: { data: Overview }) {
           "system.description",
         )}
       />
-      <div className="settings-tabs tab-bar">
-        <button
-          className={tab === "runtime" ? "active" : ""}
-          onClick={() => setTab("runtime")}
-        >
-          {tr("system.tabRuntime")}{" "}
-        </button>
-        <button
-          className={tab === "models" ? "active" : ""}
-          onClick={() => setTab("models")}
-        >
-          {tr("system.tabModels")}{" "}
-        </button>
-        <button
-          className={tab === "adapters" ? "active" : ""}
-          onClick={() => setTab("adapters")}
-        >
-          {tr("system.tabAdapters")}{" "}
-        </button>
-      </div>
-      {settingsError && <div className="error-banner">{settingsError}</div>}
-      {!settings && tab !== "runtime" && !settingsError && (
-        <div className="loading-state">{tr("system.loadingSettings")}</div>
-      )}
-      {tab === "models" && settings && (
-        <ModelSettings
-          settings={settings}
-          profiles={[...new Set(data.definitions.map((d) => d.model))]}
-          onSaved={setSettings}
-        />
-      )}
-      {tab === "adapters" && settings && (
-        <AdapterSettings settings={settings} onSaved={setSettings} />
-      )}
-      {tab === "runtime" && (
-        <div className="settings-grid">
+      <div className="settings-grid">
           <section className="panel settings-panel">
             <h2>
               <CpuIcon />
@@ -161,7 +106,6 @@ export function SystemPage({ data }: { data: Overview }) {
             </dl>
           </section>
         </div>
-      )}
     </>
   );
 }

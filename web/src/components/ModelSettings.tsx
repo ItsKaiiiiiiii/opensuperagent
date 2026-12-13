@@ -83,10 +83,12 @@ export function ModelSettings({ settings, profiles, onSaved }: Props) {
                   key={p.id}
                   onClick={() => choose(p.id)}
                 >
-                  <CpuIcon size={19} />
-                  <span>
-                    <strong>
-                      {p.name}
+                  <span className="provider-item-icon">
+                    <CpuIcon size={17} />
+                  </span>
+                  <span className="provider-item-body">
+                    <span className="provider-item-top">
+                      <strong>{p.name}</strong>
                       {p.apiKeyConfigured ? (
                         <KeyIcon
                           size={11}
@@ -98,18 +100,12 @@ export function ModelSettings({ settings, profiles, onSaved }: Props) {
                           {tr("model.noKey")}
                         </span>
                       )}
-                    </strong>
+                    </span>
                     <small className="provider-host" title={p.baseUrl}>
                       {host}
                       {" · "}
-                      {p.protocol === "anthropic" ? "Anthropic" : "OpenAI"}
-                    </small>
-                    <small
-                      className="provider-model-names"
-                      title={p.models.join(", ")}
-                    >
                       {p.models.length
-                        ? p.models.join(" · ")
+                        ? tr("model.countModels", { v0: p.models.length })
                         : tr("model.noModels")}
                     </small>
                     {usages.length > 0 && (
@@ -382,7 +378,16 @@ function ProviderEditor({
     return (
       <div className="provider-editor provider-view">
         <div className="form-heading">
-          <h3>{provider.name}</h3>
+          <div className="provider-view-title">
+            <h3>{provider.name}</h3>
+            <span className="provider-view-sub">
+              {host}
+              {" · "}
+              {provider.protocol === "anthropic" ? "Anthropic Messages" : "OpenAI Compatible"}
+              {" · "}
+              {provider.apiKeyConfigured ? tr("model.keyConfigured") : tr("model.noKey")}
+            </span>
+          </div>
           <span className="provider-view-actions">
             <Button
               type="button"
@@ -446,7 +451,7 @@ function ProviderEditor({
           </div>
         </dl>
         <div className="attached-models-field">
-          <span>
+          <span className="provider-section-label">
             {tr("model.modelList")} · {provider.models.length}
           </span>
           {provider.models.length === 0 ? (
@@ -466,8 +471,11 @@ function ProviderEditor({
             </ul>
           )}
         </div>
-        {testRow}
-        <small className="muted">{tr("model.testNote")}</small>
+        <div className="provider-test-block">
+          <span className="provider-section-label">{tr("model.testSection")}</span>
+          {testRow}
+          <small className="muted">{tr("model.testNote")}</small>
+        </div>
         {notice && (
           <div
             className={notice.error ? "error-banner" : "save-notice"}

@@ -7,10 +7,17 @@ import {
   ArrowSquareOutIcon,
 } from "@phosphor-icons/react";
 import { api, type RuntimeSettings, type FeishuConnectionStatus } from "../api";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
 import { Button } from "./ui/button";
 import { SourceIcon } from "./shared";
 import { sourceName, time } from "../lib/presentation";
-type AdapterId = "github" | "feishu" | "webhook";
+export type AdapterId = "github" | "feishu" | "webhook";
 type Field = {
   id: string;
   label: string;
@@ -109,21 +116,21 @@ const fields: Record<AdapterId, Field[]> = {
 export function AdapterSettings({
   settings,
   onSaved,
+  initial,
+  embedded = false,
 }: {
   settings: RuntimeSettings;
   onSaved: (s: RuntimeSettings) => void;
+  initial?: AdapterId;
+  embedded?: boolean;
 }) {
   useLocale();
-  const [selected, setSelected] = useState<AdapterId>("github");
-  return (
-    <section className="panel adapter-section">
-      <div className="section-title">
-        <div>
-          <h2>{tr("adapter.title")}</h2>
-          <span>{tr("adapter.meta")}</span>
-        </div>
-        <ShieldCheckIcon size={18} />
-      </div>
+  const [selected, setSelected] = useState<AdapterId>(initial ?? "github");
+  useEffect(() => {
+    if (initial) setSelected(initial);
+  }, [initial]);
+  const body = (
+    <>
       <div className="tab-bar">
         {(["github", "feishu", "webhook"] as const).map((id) => (
           <button
@@ -145,10 +152,23 @@ export function AdapterSettings({
         config={settings.adapters[selected]}
         onSaved={onSaved}
       />
+    </>
+  );
+  if (embedded) return body;
+  return (
+    <section className="panel adapter-section">
+      <div className="section-title">
+        <div>
+          <h2>{tr("adapter.title")}</h2>
+          <span>{tr("adapter.meta")}</span>
+        </div>
+        <ShieldCheckIcon size={18} />
+      </div>
+      {body}
     </section>
   );
 }
-function AdapterEditor({
+export function AdapterEditor({
   id,
   config,
   onSaved,
@@ -192,10 +212,10 @@ function AdapterEditor({
     if (id !== "feishu") return;
     let active = true;
     const update = () => {
-      void api
-        .feishuStatus()
+      const fetcher = api.feishuStatus();
+      void fetcher
         .then((status) => {
-          if (active) setConnection(status);
+          if (active) setConnection(status as FeishuConnectionStatus);
         })
         .catch(() => {});
     };
@@ -245,7 +265,7 @@ function AdapterEditor({
               : "",
           v2: result.warning ? ` · ${result.warning}` : "",
           v3: result.hasMore ? ` ${tr("adapter.chatsTruncated")}` : "",
-        }),
+        }) + (result.detail ? ` — ${result.detail}` : ""),
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -546,5 +566,54 @@ function AdapterEditor({
         )}
       </div>
     </div>
+  );
+}
+
+/** Modal-wrapped editor used by the connections page for singleton adapters. */
+export function AdapterConfigDialog({
+  id,
+  open,
+  onClose,
+}: {
+  id: AdapterId | null;
+  open: boolean;
+  onClose: () => void;
+}) {
+  useLocale();
+  const [settings, setSettings] = useState<RuntimeSettings | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    void api.settings().then(setSettings).catch(() => {});
+  }, [open]);
+  if (!id) return null;
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="worker-editor">
+        <DialogHeader>
+          <div className={`object-icon source-${id}`}>
+            <SourceIcon source={id} size={22} />
+          </div>
+          <DialogTitle>
+            {sourceName(id)}
+            {" "}
+            {tr("channels.editTitle")}
+          </DialogTitle>
+          <DialogDescription>{tr("channels.dialogBody")}</DialogDescription>
+        </DialogHeader>
+        {settings ? (
+          <AdapterEditor
+            key={id}
+            id={id}
+            config={settings.adapters[id]}
+            onSaved={(next) => {
+              setSettings(next);
+              api.settings().then(setSettings).catch(() => {});
+            }}
+          />
+        ) : (
+          <p className="muted">{tr("system.loadingSettings")}</p>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -86,11 +86,46 @@ const WebhookSchema = z.object({
   outboundSecret: z.string().max(4096).default(""),
   actors: names.default([]),
 });
+const DiscordSchema = z.object({
+  enabled: z.boolean().default(false),
+  token: z.string().max(4096).default(""),
+  /** Empty = answer in any guild channel the bot can see; restrict when set. */
+  channels: names.default([]),
+  /** Empty = accept everyone. */
+  actors: names.default([]),
+  /** When true the bot answers every message in allowed channels; otherwise
+   *  only @mentions and DMs. */
+  answerAll: z.boolean().default(false),
+});
+const TelegramSchema = z.object({
+  enabled: z.boolean().default(false),
+  token: z.string().max(4096).default(""),
+  /** Chat id allowlist; empty = accept every chat. */
+  chats: names.default([]),
+  actors: names.default([]),
+});
 export const AdaptersSchema = z.object({
   github: GithubSchema.prefault({}),
   feishu: FeishuSchema.prefault({}),
   webhook: WebhookSchema.prefault({}),
+  discord: DiscordSchema.prefault({}),
+  telegram: TelegramSchema.prefault({}),
 });
+
+/**
+ * One channel instance — multi-instance bots (discord/telegram today).
+ * `config` mirrors the per-type singleton shape (token + allowlists) so the
+ * adapters stay type-driven.
+ */
+export const ChannelInstanceSchema = z.object({
+  id: z.string().min(1).max(80),
+  type: z.enum(["discord", "telegram"]),
+  name: z.string().trim().min(1).max(60),
+  enabled: z.boolean().default(true),
+  config: z.record(z.string(), z.unknown()).default({}),
+  createdAt: z.string().default(""),
+});
+export type ChannelInstance = z.infer<typeof ChannelInstanceSchema>;
 export type AdaptersConfig = z.infer<typeof AdaptersSchema>;
 const OwnerSchema = z.object({
   username: z.string().trim().min(1).max(60),
@@ -113,6 +148,7 @@ const Schema = z.object({
   providers: z.array(ProviderSchema).default([]),
   routing: RoutingSchema.default({ router: null, worker: null, profiles: {} }),
   adapters: AdaptersSchema.prefault({}),
+  channels: z.array(ChannelInstanceSchema).default([]),
   owner: OwnerSchema.nullable().default(null),
   sessions: z.array(SessionSchema).default([]),
   setup: SetupSchema.prefault({}),
@@ -122,6 +158,8 @@ const secretFields = {
   github: ["token", "webhookSecret"],
   feishu: ["appSecret", "verificationToken", "encryptKey"],
   webhook: ["secret", "outboundSecret"],
+  discord: ["token"],
+  telegram: ["token"],
 } as const;
 export class SettingsError extends Error {
   constructor(
@@ -162,7 +200,82 @@ export class SettingsStore {
       };
       this.commit(next);
     } else if (existed) chmodSync(this.file, 0o600);
+    this.migrateSingletonChannels();
   }
+
+  /**
+   * One-time migration: a configured discord/telegram singleton becomes a
+   * channel instance of the same id so existing installs keep working.
+   */
+  private migrateSingletonChannels() {
+    const next = structuredClone(this.state);
+    let changed = false;
+    for (const type of ["discord", "telegram"] as const) {
+      const singleton = next.adapters[type];
+      const already = next.channels.some((c) => c.type === type);
+      if ((singleton.enabled || singleton.token) && !already) {
+        next.channels.push({
+          id: type,
+          type,
+          name: type === "discord" ? "Discord Bot" : "Telegram Bot",
+          enabled: singleton.enabled,
+          config: { ...singleton },
+          createdAt: new Date().toISOString(),
+        });
+        changed = true;
+      }
+    }
+    if (changed) this.commit(next);
+  }
+
+  get channels(): ChannelInstance[] {
+    return structuredClone(this.state.channels);
+  }
+
+  channel(id: string): ChannelInstance | null {
+    return structuredClone(this.state.channels.find((c) => c.id === id) ?? null);
+  }
+
+  saveChannel(input: {
+    id?: string;
+    type: "discord" | "telegram";
+    name: string;
+    enabled: boolean;
+    config: Record<string, unknown>;
+  }): ChannelInstance {
+    if (!input.name.trim()) throw new SettingsError("Channel name is required");
+    const next = structuredClone(this.state);
+    const id = input.id ?? `ch_${randomBytes(6).toString("hex")}`;
+    const index = next.channels.findIndex((c) => c.id === id);
+    const existing = index >= 0 ? next.channels[index]! : null;
+    if (existing && existing.type !== input.type)
+      throw new SettingsError("Channel type cannot change");
+    // Keep a stored token when the form submits an empty secret field.
+    const config = { ...input.config };
+    if (existing && (config.token === "" || config.token == null))
+      config.token = (existing.config as { token?: string }).token;
+    const instance: ChannelInstance = {
+      id,
+      type: input.type,
+      name: input.name.trim(),
+      enabled: input.enabled,
+      config,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+    };
+    if (index >= 0) next.channels[index] = instance;
+    else next.channels.push(instance);
+    this.commit(next);
+    return structuredClone(instance);
+  }
+
+  deleteChannel(id: string): void {
+    const next = structuredClone(this.state);
+    const before = next.channels.length;
+    next.channels = next.channels.filter((c) => c.id !== id);
+    if (next.channels.length === before) throw new SettingsError("Channel not found", 404);
+    this.commit(next);
+  }
+
   get adapters(): AdaptersConfig {
     return structuredClone(this.state.adapters);
   }
@@ -190,6 +303,15 @@ export class SettingsStore {
       })),
       routing: this.routing,
       adapters,
+      channels: this.state.channels.map((c) => ({
+        ...structuredClone(c),
+        config: Object.fromEntries(
+          Object.entries(c.config as Record<string, unknown>)
+            .filter(([key]) => key !== "token")
+            .map(([key, value]) => [key, value]),
+        ),
+        tokenConfigured: !!(c.config as { token?: string }).token,
+      })),
       owner: this.owner,
       setup: {
         completed: this.setupCompleted,
@@ -459,6 +581,7 @@ export class SettingsStore {
     let result = message;
     const secrets = [
       ...this.state.sessions.map((session) => session.token),
+      ...this.state.channels.map((c) => (c.config as { token?: string }).token ?? ""),
       ...this.state.providers.map((p) => p.apiKey),
       ...Object.entries(secretFields).flatMap(([name, keys]) =>
         keys.map(

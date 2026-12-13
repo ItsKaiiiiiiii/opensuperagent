@@ -33,6 +33,7 @@ import { SettingsStore } from "./settings/store.js";
 import { Adapters } from "./channels/adapters/index.js";
 import { GithubPolling } from "./channels/github-polling.js";
 import { FeishuConnection } from "./channels/feishu-connection.js";
+import { ChannelManager } from "./channels/manager.js";
 import type { IngressInput } from "./types.js";
 import type { LlmConfig } from "./llm/types.js";
 import type { IngressResult } from "./ingress/index.js";
@@ -75,6 +76,7 @@ export class App {
   readonly adapters: Adapters;
   readonly githubPolling: GithubPolling;
   readonly feishuConnection: FeishuConnection;
+  readonly channelManager: ChannelManager;
   private readonly backend: ExecutionBackend;
   private readonly hasTestFacade: boolean;
   get engineMode(): "pizza" {
@@ -138,6 +140,8 @@ export class App {
     this.delivery.register(this.adapters.github);
     this.delivery.register(this.adapters.feishu);
     this.delivery.register(this.adapters.webhook);
+    this.delivery.register(this.adapters.discord);
+    this.delivery.register(this.adapters.telegram);
     this.console = new ConsoleChannelIngress(this.ingress);
     this.workspaces = new WorkspaceManager(this.paths);
     this.runner = new CommandRunner(
@@ -241,6 +245,16 @@ export class App {
       },
       this.events,
     );
+    this.channelManager = new ChannelManager(
+      this.settings,
+      (input) => {
+        this.submitExternal(input);
+        queueMicrotask(() => {
+          void this.pump();
+        });
+      },
+      this.events,
+    );
   }
 
   async start(): Promise<void> {
@@ -278,6 +292,7 @@ export class App {
     this.supervisor.start();
     this.githubPolling.reconcile();
     this.feishuConnection.reconcile();
+    this.channelManager.reconcile();
     this.pumpTimer = setInterval(() => {
       void this.pump();
     }, 400);
@@ -300,6 +315,7 @@ export class App {
     this.stopping = true;
     this.githubPolling.stop();
     this.feishuConnection.stop();
+    await this.channelManager.stop();
     this.supervisor.stop();
     await this.sessions.closeAll();
     await Promise.allSettled([...this.pendingPumps]);

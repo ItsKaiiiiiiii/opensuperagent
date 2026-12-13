@@ -43,6 +43,27 @@ export interface JournalEvent {
   payload: unknown;
   createdAt: string;
 }
+export type ChannelInstanceInfo = {
+  id: string;
+  type: "discord" | "telegram";
+  name: string;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  tokenConfigured?: boolean;
+  createdAt: string;
+};
+
+export type ChannelLiveStatus = {
+  type: string;
+  name: string;
+  enabled: boolean;
+  state: "disabled" | "connected" | "failed" | "idle";
+  lastError: string | null;
+  lastEventAt: string | null;
+  receivedEvents: number;
+  ignoredEvents: number;
+};
+
 export type ChatEntry = {
   id: string;
   role: "user" | "assistant";
@@ -166,6 +187,8 @@ export interface TaskFlow {
   }[];
 }
 export interface SystemInfo {
+  version?: string;
+  repository?: string;
   dataRoot: string;
   listen: string;
   maxActiveTasks: number;
@@ -238,7 +261,7 @@ export interface RuntimeSettings {
   providers: ProviderConfig[];
   routing: ModelRouting;
   adapters: Record<
-    "github" | "feishu" | "webhook",
+    "github" | "feishu" | "webhook" | "discord" | "telegram",
     Record<string, string | boolean | string[]>
   >;
 }
@@ -393,6 +416,7 @@ export const api = {
       }[];
       hasMore?: boolean;
       warning?: string;
+      detail?: string;
     }>(`/api/settings/adapters/${id}/test`, { method: "POST", body: "{}" }),
   overview: () => req<Overview>("/api/overview"),
   routerTrace: (id: string, signal?: AbortSignal) => req<RouterTrace>(`/api/router/runs/${encodeURIComponent(id)}`, { signal }),
@@ -407,6 +431,54 @@ export const api = {
     }>(`/api/messages?source=${encodeURIComponent(source)}&offset=${offset}`),
   feishuStatus: () =>
     req<FeishuConnectionStatus>("/api/settings/adapters/feishu/status"),
+  channels: () =>
+    req<{ channels: ChannelInstanceInfo[]; status: Record<string, ChannelLiveStatus> }>(
+      "/api/channels",
+    ),
+  saveChannel: (
+    id: string | null,
+    input: {
+      type: "discord" | "telegram";
+      name: string;
+      enabled: boolean;
+      config: Record<string, unknown>;
+    },
+  ) =>
+    req<ChannelInstanceInfo>(id ? `/api/channels/${id}` : "/api/channels", {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(input),
+    }),
+  deleteChannel: (id: string) =>
+    req<{ ok: boolean }>(`/api/channels/${id}`, { method: "DELETE" }),
+  probeChannel: (type: "discord" | "telegram", token: string) =>
+    req<{ ok: boolean; detail: string; latencyMs: number }>("/api/channels/probe", {
+      method: "POST",
+      body: JSON.stringify({ type, token }),
+    }),
+  testChannel: (id: string) =>
+    req<{ ok: boolean; detail?: string; latencyMs: number }>(
+      `/api/channels/${id}/test`,
+      { method: "POST", body: "{}" },
+    ),
+  reconnectChannelInstance: (id: string) =>
+    req<ChannelLiveStatus>(`/api/channels/${id}/reconnect`, {
+      method: "POST",
+      body: "{}",
+    }),
+  channelStatus: (id: "discord" | "telegram") =>
+    req<{
+      enabled: boolean;
+      state: string;
+      lastError: string | null;
+      lastEventAt: string | null;
+      receivedEvents: number;
+      ignoredEvents: number;
+    }>(`/api/settings/adapters/${id}/status`),
+  reconnectChannel: (id: "discord" | "telegram") =>
+    req<{ state: string }>(`/api/settings/adapters/${id}/reconnect`, {
+      method: "POST",
+      body: "{}",
+    }),
   reconnectFeishu: () =>
     req<FeishuConnectionStatus>("/api/settings/adapters/feishu/reconnect", {
       method: "POST",

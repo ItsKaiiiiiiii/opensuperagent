@@ -1,8 +1,12 @@
 import { t as tr, useLocale } from "../i18n";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, type Overview, type InboundMessage } from "../api";
+import { ChannelDialog } from "../components/ChannelDialog";
+import { AdapterConfigDialog, type AdapterId } from "../components/AdapterSettings";
+import type { ChannelInstanceInfo, ChannelLiveStatus } from "../api";
 import type { Selection } from "../components/Details";
 import {
+  PlusIcon,
   ArrowUpRightIcon,
   ArrowRightIcon,
   ArrowsSplitIcon,
@@ -32,6 +36,29 @@ export function ConnectionsPage({
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
   const [loadedKey, setLoadedKey] = useState("");
+  const [instances, setInstances] = useState<ChannelInstanceInfo[]>([]);
+  const [liveStatus, setLiveStatus] = useState<Record<string, ChannelLiveStatus>>({});
+  const [dialog, setDialog] = useState<{
+    open: boolean;
+    existing: ChannelInstanceInfo | null;
+    type: "discord" | "telegram" | null;
+  }>({ open: false, existing: null, type: null });
+  const [singletonDialog, setSingletonDialog] = useState<AdapterId | null>(null);
+  const singletons: AdapterId[] = ["github", "feishu", "webhook"];
+  const loadChannels = useCallback(() => {
+    void api
+      .channels()
+      .then((r) => {
+        setInstances(r.channels);
+        setLiveStatus(r.status);
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    loadChannels();
+    const timer = setInterval(loadChannels, 5000);
+    return () => clearInterval(timer);
+  }, [loadChannels]);
   const loading = loadedKey !== `${source}:${offset}`;
   useEffect(() => {
     let cancelled = false;
@@ -64,17 +91,40 @@ export function ConnectionsPage({
         )}
       />
       <div className="connections-grid">
-        {data.sources.map((s) => (
-          <button
-            className={`connection-card ${s.transport === "available" ? "available" : ""}`}
+        {data.sources.map((s) => {
+          const multi = ["discord", "telegram"].includes(s.id);
+          const Tag = (multi ? "div" : "button") as "button";
+          return (
+          <Tag
+            className={`connection-card ${multi ? "management" : ""} ${s.transport === "available" ? "available" : ""}`}
             key={s.id}
-            onClick={() => onSelect({ kind: "source", id: s.id })}
+            onClick={() => {
+              if (singletons.includes(s.id as AdapterId)) {
+                setSingletonDialog(s.id as AdapterId);
+              } else if (!["discord", "telegram"].includes(s.id)) {
+                onSelect({ kind: "source", id: s.id });
+              }
+            }}
           >
             <div>
               <span className={`object-icon source-${s.id}`}>
                 <SourceIcon source={s.id} size={25} />
               </span>
-              <ArrowUpRightIcon size={17} />
+              {["discord", "telegram"].includes(s.id) ? (
+                <span
+                  className="card-add"
+                  role="button"
+                  title={tr("channels.add")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDialog({ open: true, existing: null, type: s.id as "discord" | "telegram" });
+                  }}
+                >
+                  <PlusIcon size={13} />
+                </span>
+              ) : (
+                <ArrowUpRightIcon size={17} />
+              )}
             </div>
             <h2>{sourceName(s.id) ?? s.id}</h2>
             <p>
@@ -88,21 +138,74 @@ export function ConnectionsPage({
                       ? tr("connections.webhookDesc")
                       : tr("connections.otherDesc")}
             </p>
-            <div className="connection-status">
-              <span>
-                <i
-                  className={`state-dot ${s.transport === "available" ? "running" : ""}`}
-                />
-                {sourceStatus(s)}
-              </span>
-              <span>
-                {s.count}
-                {" "}{tr("connections.countEvents")}
-              </span>
-            </div>
-          </button>
-        ))}
+            {["discord", "telegram"].includes(s.id) ? (
+              <div className="card-instances">
+                {!instances.some((i) => i.type === s.id) ? (
+                  <p className="card-empty-hint">{tr("channels.emptyHintShort")}</p>
+                ) : (
+                  instances
+                    .filter((i) => i.type === s.id)
+                    .map((instance) => {
+                      const live = liveStatus[instance.id];
+                      return (
+                        <div
+                          className="card-instance"
+                          key={instance.id}
+                          role="button"
+                          tabIndex={0}
+                          title={live?.lastError ?? ""}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDialog({ open: true, existing: instance, type: null });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.stopPropagation();
+                              setDialog({ open: true, existing: instance, type: null });
+                            }
+                          }}
+                        >
+                          <i className={`state-dot ${live?.state === "connected" ? "running" : ""}`} />
+                          <span className="card-instance-name">{instance.name}</span>
+                          <span className="card-instance-state">
+                            {live ? tr(`channels.state.${live.state}`) : tr("channels.state.idle")}
+                          </span>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            ) : (
+              <div className="connection-status">
+                <span>
+                  <i
+                    className={`state-dot ${s.transport === "available" ? "running" : ""}`}
+                  />
+                  {sourceStatus(s)}
+                </span>
+                <span>
+                  {s.count}
+                  {" "}{tr("connections.countEvents")}
+                </span>
+              </div>
+            )}
+          </Tag>
+          );
+        })}
       </div>
+      <AdapterConfigDialog
+        id={singletonDialog}
+        open={singletonDialog !== null}
+        onClose={() => setSingletonDialog(null)}
+      />
+      <ChannelDialog
+        open={dialog.open}
+        existing={dialog.existing}
+        presetType={dialog.type}
+        onClose={() => setDialog((d) => ({ ...d, open: false }))}
+        onSaved={loadChannels}
+        onDeleted={loadChannels}
+      />
       <section className="panel messages-panel">
         <SectionTitle
           title={tr("connections.inbox")}

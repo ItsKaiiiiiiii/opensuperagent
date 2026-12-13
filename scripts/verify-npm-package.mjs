@@ -62,7 +62,7 @@ try {
     readFileSync(join(installed, "LICENSE"), "utf8"),
     /Version 2.0, January 2004/,
   );
-  assert.match(readFileSync(join(installed, "README.md"), "utf8"), /开源落地实现/);
+  assert.match(readFileSync(join(installed, "README.md"), "utf8"), /自部署平台/);
   assert.ok(existsSync(join(installed, "README.en.md")));
   assert.ok(existsSync(join(installed, "resource/flow.png")));
   const sdkVersion = project.dependencies[pizzaPackage];

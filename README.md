@@ -1,12 +1,12 @@
 # OpenSuperAgent
 
-**DeepSeek Super-agent 开源落地实现。**
+**面向企业团队的 7×24 小时云端智能体自部署平台。**
 
 [English](README.en.md) | [简体中文](README.md)
 
-受 DeepSeek Harness 团队[《Super-agent 设计探索：迈向更自主的 Agent 系统》](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg)的启发，肝了 OpenSuperAgent：一个可自部署的 Super-agent 开源落地实现。
+OpenSuperAgent 的设计受 DeepSeek Harness 团队[《Super-agent 设计探索：迈向更自主的 Agent 系统》](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg)启发——一个入口接收消息、记住任务来龙去脉、并行推进多个任务，在此理念上落地为一套企业可自部署的开源平台：团队成员在飞书、Discord、Telegram、GitHub 等渠道里随时给智能体派活，它 7×24 小时在线承接、拆解执行、持续汇报进展。
 
-希望它能接住日常工作里的消息，记住任务的来龙去脉，并行把事情往前推。你提出需求、补充方向，在需要时查看进展、验收结果。
+你提出需求、补充方向，在需要时查看进展、验收结果。智能体不打烊，团队不等候。
 
 项目还在早期，欢迎一起探索和改进。
 
@@ -14,7 +14,7 @@
 
 ## 试试看
 
-需要 **Node.js >= 22.13.0**，以及可用的模型 API。
+需要 **Node.js >= 22.19.0**，以及可用的模型 API。
 
 ```sh
 npm install -g opensuperagent

@@ -41,12 +41,17 @@ export class ConsoleView {
     const poll = this.app.githubPolling.snapshot();
     const polling = github.enabled && github.receiveMode === "polling";
     const pollTransport = poll.error ? "failed" : poll.lastSuccess ? "available" : "connecting";
+    const configurable = ["github", "feishu", "webhook", "discord", "telegram"];
+    const isConfigurable = (id: string): id is keyof typeof this.app.settings.adapters =>
+      configurable.includes(id);
     const sources = [
       ...new Set([
         "console",
         "feishu",
         "github",
         "webhook",
+        "discord",
+        "telegram",
         ...config.sources.map((s) => s.source),
         ...sourceCounts.map((s) => s.source),
       ]),
@@ -56,28 +61,41 @@ export class ConsoleView {
         id,
         configured:
           id === "console" ||
-          (id === "github" || id === "feishu" || id === "webhook"
-            ? this.app.settings.adapters[id].enabled
-            : config.sources.some((s) => s.source === id)),
+          (id === "discord" || id === "telegram"
+            ? this.app.settings.channels.some((c) => c.type === id && c.enabled)
+            : isConfigurable(id)
+              ? this.app.settings.adapters[id].enabled
+              : config.sources.some((s) => s.source === id)),
         // A source allowlist does not mean a transport adapter is connected.
         transport:
-          id === "github" && polling
+          (id === "discord" || id === "telegram") &&
+          this.app.settings.channels.some((c) => c.type === id && c.enabled)
+            ? (Object.values(this.app.channelManager.status()).some(
+                (st) => st.type === id && st.state === "connected",
+              )
+                ? "available"
+                : Object.values(this.app.channelManager.status()).some(
+                      (st) => st.type === id && st.state === "failed",
+                    )
+                  ? "failed"
+                  : "connecting")
+            : id === "github" && polling
             ? pollTransport
             : id === "feishu" && feishu.enabled && feishu.mode === "websocket"
             ? feishu.state === "connected"
               ? "available"
               : feishu.state
             : id === "console" ||
-                ((id === "github" || id === "feishu" || id === "webhook") &&
-                  this.app.settings.adapters[id].enabled)
+                (isConfigurable(id) && this.app.settings.adapters[id].enabled)
               ? "available"
               : "disabled",
-        implemented: ["console", "github", "feishu", "webhook"].includes(id),
+        implemented: ["console", ...configurable].includes(id),
         ...(id === "github" ? { receiveMode: github.receiveMode } : {}),
         ...(id === "github" && polling ? { poll } : {}),
         ...(id === "feishu"
           ? { receiveMode: feishu.mode, connectionState: feishu.state }
           : {}),
+
         count: sourceCounts.find((s) => s.source === id)?.count ?? 0,
         lastAt: sourceCounts.find((s) => s.source === id)?.lastAt ?? null,
       }));

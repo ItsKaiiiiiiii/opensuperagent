@@ -7,7 +7,9 @@ import {
   CircleNotchIcon,
   XCircleIcon,
   TerminalWindowIcon,
+  DiscordLogoIcon,
   GithubLogoIcon,
+  TelegramLogoIcon,
   PaperPlaneTiltIcon,
   WebhooksLogoIcon,
   PlugsIcon,
@@ -32,7 +34,11 @@ export function SourceIcon({
           ? PaperPlaneTiltIcon
           : source === "webhook"
             ? WebhooksLogoIcon
-            : PlugsIcon;
+            : source === "discord"
+              ? DiscordLogoIcon
+              : source === "telegram"
+                ? TelegramLogoIcon
+                : PlugsIcon;
   return <Icon size={size} />;
 }
 export function Status({ status }: { status: TaskStatus }) {

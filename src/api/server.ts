@@ -361,6 +361,76 @@ export class ApiServer {
         path === "/api/settings/adapters/feishu/status"
       )
         return json(res, 200, this.app.feishuConnection.snapshot());
+      // Multi-instance channels (discord/telegram): CRUD + status + probe.
+      if (req.method === "GET" && path === "/api/channels") {
+        return json(res, 200, {
+          channels: this.app.settings.snapshot().channels,
+          status: this.app.channelManager.status(),
+        });
+      }
+      if (req.method === "PUT" && /^\/api\/channels\/[a-zA-Z0-9_-]+$/.test(path)) {
+        const id = path.split("/")[3]!;
+        const body = z
+          .object({
+            type: z.enum(["discord", "telegram"]),
+            name: z.string().trim().min(1).max(60),
+            enabled: z.boolean().default(true),
+            config: z.record(z.string(), z.unknown()).default({}),
+          })
+          .parse(await readJson(req));
+        const instance = this.app.settings.saveChannel({ id, ...body });
+        this.app.channelManager.reconcile();
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: `Channel ${instance.name} (${instance.type}) saved`,
+        });
+        return json(res, 200, this.app.settings.snapshot().channels.find((c) => c.id === id));
+      }
+      if (req.method === "POST" && path === "/api/channels") {
+        const body = z
+          .object({
+            type: z.enum(["discord", "telegram"]),
+            name: z.string().trim().min(1).max(60),
+            enabled: z.boolean().default(true),
+            config: z.record(z.string(), z.unknown()).default({}),
+          })
+          .parse(await readJson(req));
+        const instance = this.app.settings.saveChannel(body);
+        this.app.channelManager.reconcile();
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: `Channel ${instance.name} (${instance.type}) created`,
+        });
+        return json(res, 200, instance);
+      }
+      if (req.method === "DELETE" && /^\/api\/channels\/[a-zA-Z0-9_-]+$/.test(path)) {
+        const id = path.split("/")[3]!;
+        this.app.settings.deleteChannel(id);
+        this.app.channelManager.reconcile();
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: `Channel ${id} deleted`,
+        });
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === "POST" && /^\/api\/channels\/[a-zA-Z0-9_-]+\/(test|reconnect)$/.test(path)) {
+        const [, , , id, action] = path.split("/");
+        const started = Date.now();
+        if (action === "reconnect") {
+          await readJson(req);
+          this.app.channelManager.reconnect(id!);
+          return json(res, 200, this.app.channelManager.status()[id!] ?? {});
+        }
+        await readJson(req);
+        const instance = this.app.settings.channel(id!);
+        if (!instance) throw new HttpError(404, "Channel not found");
+        const adapter = this.app.adapters[instance.type];
+        const result = await adapter.testCredentials(id);
+        return json(res, 200, { ...result, latencyMs: Date.now() - started });
+      }
       if (
         req.method === "POST" &&
         path === "/api/settings/adapters/feishu/reconnect"
@@ -381,6 +451,48 @@ export class ApiServer {
         const started = Date.now();
         return json(res, 200, {
           ...(await this.app.adapters[name].testCredentials()),
+          latencyMs: Date.now() - started,
+        });
+      }
+      // Probe unsaved channel credentials (wizard-style test before save).
+      if (req.method === "POST" && path === "/api/channels/probe") {
+        const body = z
+          .object({
+            type: z.enum(["discord", "telegram"]),
+            token: z.string().max(4096).min(1),
+          })
+          .parse(await readJson(req));
+        // Non-ASCII tokens crash the HTTP layer with a cryptic ByteString
+        // error — reject them with something actionable instead.
+        if (!/^[\x20-\x7e]+$/.test(body.token))
+          throw new HttpError(400, "Token must be plain ASCII (no CJK or emoji characters)");
+        const started = Date.now();
+        const url =
+          body.type === "discord"
+            ? "https://discord.com/api/v10/users/@me"
+            : `https://api.telegram.org/bot${body.token}/getMe`;
+        const { channelFetch } = await import("../channels/proxy.js");
+        const response = await channelFetch(url, {
+          headers:
+            body.type === "discord"
+              ? { Authorization: `Bot ${body.token}` }
+              : {},
+          signal: AbortSignal.timeout(10_000),
+        });
+        const data = (await response.json()) as {
+          ok?: boolean;
+          id?: string;
+          username?: string;
+          result?: { username?: string };
+          description?: string;
+          message?: string;
+        };
+        const ok = body.type === "discord" ? !!data.id : data.ok === true;
+        const detail =
+          data.username ?? data.result?.username ?? data.description ?? data.message ?? "";
+        return json(res, 200, {
+          ok,
+          detail: ok ? `@${detail}` : detail || `HTTP ${response.status}`,
           latencyMs: Date.now() - started,
         });
       }
@@ -735,7 +847,16 @@ export class ApiServer {
       }
 
       if (req.method === "GET" && path === "/api/system") {
+        let version = "dev";
+        try {
+          const pkgPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json");
+          version = (JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string }).version ?? "dev";
+        } catch {
+          /* packaged installs may relocate package.json */
+        }
         return json(res, 200, {
+          version,
+          repository: "https://github.com/thefullgc/opensuperagent",
           dataRoot: this.app.paths.root,
           listen: this.app.config.console.listen,
           maxActiveTasks: this.app.config.instance.max_active_tasks,
