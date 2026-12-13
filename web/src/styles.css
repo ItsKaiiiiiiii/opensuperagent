@@ -1701,13 +1701,53 @@ dd {
   padding: 27px 28px;
   min-height: 0;
 }
-.detail-task-title h2 {
-  font-size: 21px;
-  font-weight: 550;
-  line-height: 1.6;
-  margin: 15px 0 12px;
+.detail-task-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0 10px;
+}
+.objective-card {
+  border: 1px solid #e8e4da;
+  border-radius: 10px;
+  background: #faf9f5;
+  padding: 12px 14px 10px;
+}
+.objective-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #98917f;
+  margin-bottom: 6px;
+}
+.objective-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--foreground);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: #556e44;
+}
+.objective-card:not(.expanded) .objective-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.objective-toggle {
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 11px;
+  color: var(--primary);
+  cursor: pointer;
+}
+.objective-toggle:hover {
+  text-decoration: underline;
 }
 .inline-meta {
   display: flex;
@@ -1793,6 +1833,13 @@ dd {
   font-size: 9px;
   color: #6c7463;
   margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+.trace-step p.clamp-lines {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 .trace-step code {

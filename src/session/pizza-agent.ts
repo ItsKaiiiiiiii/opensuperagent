@@ -149,6 +149,13 @@ export function createPizzaFacadeFactory(deps: {
   };
   routerSystemPrompt?: () => string;
   redact?: (message: string) => string;
+  /** Worker budget knobs; defaults keep the historical 40-call ceiling. */
+  workerBudget?: {
+    maxLlmCalls?: number;
+    toolResultMaxChars?: number;
+    max_llm_calls?: number;
+    tool_result_max_chars?: number;
+  };
   /** Host spawn for allowShell. Omitted from the session when shell is disabled. */
   shell: ShellExecutor;
 }): FacadeFactory {
@@ -227,8 +234,18 @@ export function createPizzaFacadeFactory(deps: {
     let facade: Awaited<ReturnType<Pizza["createSessionFacade"]>>["facade"];
     let aborted = false;
     let llmCalls = 0;
-    let overBudget = false;
-    const maxCalls = isAgent ? ROUTER_MAX_CALLS : WORKER_MAX_CALLS;
+    const maxCalls = isAgent
+      ? ROUTER_MAX_CALLS
+      : (deps.workerBudget?.maxLlmCalls ?? deps.workerBudget?.max_llm_calls ?? WORKER_MAX_CALLS);
+    const toolResultMaxChars =
+      deps.workerBudget?.toolResultMaxChars ??
+      deps.workerBudget?.tool_result_max_chars ??
+      8000;
+    // Soft-landing margin: a steering warning goes out this many calls before
+    // the ceiling so the model can wrap up and submit a partial result.
+    const budgetWarningAt = Math.max(1, maxCalls - 5);
+    let budgetWarned = false;
+    let budgetExhausted = false;
     const controlTools: ToolDefinition[] = chatTools.map((tool) => ({
       name: tool.function.name,
       label: tool.function.name,
@@ -277,17 +294,23 @@ export function createPizzaFacadeFactory(deps: {
             throw new Error("Task is closed");
           const invalid = validateToolArguments(args[1], tool.parameters);
           if (invalid) throw new Error(`Invalid tool arguments: ${invalid}`);
+          // Budget spent: never abort mid-turn (that discards everything the
+          // Run gathered). _submit_result always stays available; every other
+          // tool degrades to a short error so the model can only finish.
+          if (!isAgent && budgetExhausted && !isSubmitResultCall(tool, args[1]))
+            throw new Error(
+              "Run LLM budget is exhausted. Do not call more tools — call the cli tool now with _submit_result using whatever you have; outcome may be failed with a partial summary.",
+            );
           beforeExecute?.(...args);
           const result = await execute(...args);
+          // Cap what the model context absorbs from one tool result. The full
+          // output remains in the durable TOOL_EXECUTION_END telemetry.
+          truncateToolResultText(result, toolResultMaxChars);
           const command = (result.details as CliToolDetails | undefined)?.command;
           const submitted = command?.name === "_submit_result" &&
             (command.details as { result?: { ok?: boolean } } | undefined)?.result?.ok;
           if (!isAgent && (submitted || deps.store.tasks.isTerminal(deps.store.tasks.get(owner)!.status))) {
             yielded = true;
-            facade.abort();
-          }
-          if (!yielded && llmCalls >= maxCalls) {
-            overBudget = true;
             facade.abort();
           }
           return result;
@@ -388,12 +411,33 @@ export function createPizzaFacadeFactory(deps: {
       const payload =
         (event as { payload?: Record<string, unknown> }).payload ?? {};
       switch (event.type) {
-        case "LLM_CALL_REQUESTED":
-          if (++llmCalls > maxCalls) {
-            overBudget = true;
-            queueMicrotask(() => facade.abort());
+        case "LLM_CALL_REQUESTED": {
+          ++llmCalls;
+          if (!isAgent && !budgetWarned && llmCalls >= budgetWarningAt) {
+            budgetWarned = true;
+            deps.events.emit({
+              scope: owner,
+              kind: "prompt",
+              summary: `LLM budget nearly exhausted (${llmCalls}/${maxCalls}); steering the worker to wrap up`,
+              payload: { runId: activeRunId, recovery: "budget-warning" },
+            });
+            queueMicrotask(() =>
+              facade.steer(
+                `System notice: this Run has used ${llmCalls} of its ${maxCalls} LLM calls. Stop exploring now. Do not read more files or run more searches. Use what you already gathered and call the cli tool with _submit_result in your next reply: outcome completed or needs_input with what you have, or failed with a partial summary. Partial findings are far more valuable than no submission.`,
+              ),
+            );
+          }
+          if (!isAgent && !budgetExhausted && llmCalls > maxCalls) {
+            budgetExhausted = true;
+            deps.events.emit({
+              scope: owner,
+              kind: "error",
+              summary: `LLM budget exhausted (${llmCalls}/${maxCalls}); further tool calls are rejected until the worker submits a result`,
+              payload: { runId: activeRunId, recovery: "budget-exhausted" },
+            });
           }
           break;
+        }
         case "AGENT_MESSAGE_END": {
           const text = contentText(payload.content);
           if (text)
@@ -458,7 +502,8 @@ export function createPizzaFacadeFactory(deps: {
         aborted = false;
         yielded = false;
         llmCalls = 0;
-        overBudget = false;
+        budgetWarned = false;
+        budgetExhausted = false;
         // Snapshot credentials and model once per Run, including reused sessions.
         const spec = deps.resolveRun(session);
         facade.systemPrompt =
@@ -483,21 +528,53 @@ export function createPizzaFacadeFactory(deps: {
             thread_id: session.id,
             after_sequence: startSequence,
           });
-          if (
-            messages?.length !== 1 ||
-            messages[0]?.idempotency_key !== `run:${active.id}` ||
-            tagging.pendingRunId
-          )
+          // Exactly one USER_MESSAGE carries the run key. Steering interrupts
+          // add further untagged user messages and must not invalidate it.
+          const receipts = (messages ?? []).filter(
+            (message) => message.idempotency_key === `run:${active.id}`,
+          );
+          if (receipts.length !== 1 || tagging.pendingRunId)
             throw new Error(
               "Pizza Run has no unique durable submission receipt",
             );
           await eventStore.flush?.();
-          if (overBudget)
-            throw new Error(`Model call budget exceeded (${maxCalls})`);
-          const payload = (lastMessageEnd(startSequence)?.payload ?? {}) as {
+          let payload = (lastMessageEnd(startSequence)?.payload ?? {}) as {
             stop_reason?: string;
             error_message?: string;
           };
+          // A "length" stop almost always means the context window filled up
+          // mid-turn, not an over-long answer: Pizza only runs compaction
+          // AFTER the turn ends, so the turn starves first. Compaction is
+          // already queued at this point — wait for it to free space, then
+          // resume the run instead of failing it outright.
+          for (
+            let attempt = 0;
+            !yielded &&
+            !aborted &&
+            payload.stop_reason === "length" &&
+            attempt < 2;
+            attempt++
+          ) {
+            const compaction = await waitForCompaction(eventStore, startSequence);
+            if (!compaction) break;
+            deps.events.emit({
+              scope: owner,
+              kind: "prompt",
+              summary: `Resuming after compaction freed ~${Math.max(0, compaction.freed)} tokens`,
+              payload: { runId: active.id, recovery: "length" },
+            });
+            await facade.prompt(
+              "Your previous reply was cut off because the context window filled up. " +
+                "Old tool results have been compacted, so continue now. Keep new tool outputs small: " +
+                "read only key sections or line ranges instead of whole files. " +
+                "If the work is already done, call _submit_result immediately with the final report.",
+            );
+            await eventStore.flush?.();
+            payload = (lastMessageEnd(startSequence)?.payload ?? {}) as {
+              stop_reason?: string;
+              error_message?: string;
+            };
+          }
           if (
             !yielded &&
             !aborted &&
@@ -591,9 +668,101 @@ function summarize(value: unknown): string {
   }
 }
 
+const COMPACTION_REQUEST_GRACE_MS = 2_000;
+const COMPACTION_WAIT_MS = 30_000;
+
+type CompactionEventRow = {
+  type?: string;
+  payload?: Record<string, unknown>;
+};
+
+/**
+ * Poll the event log until a pending compaction settles. Mask-mode compaction
+ * finishes within milliseconds; summary mode needs one LLM call. Returns the
+ * freed token count, or null when no compaction was requested (nothing to
+ * gain by reprompting) or it did not settle in time.
+ */
+async function waitForCompaction(
+  eventStore: EventStoreLike,
+  afterSequence: number,
+): Promise<{ freed: number } | null> {
+  const query = () =>
+    (eventStore.query?.({
+      after_sequence: afterSequence,
+      types: ["COMPACTION_REQUESTED", "COMPACTION_END", "COMPACTION_ABORTED"],
+      reverse: true,
+      limit: 20,
+    }) ?? []) as unknown as CompactionEventRow[];
+  // The reactor emits COMPACTION_REQUESTED synchronously right after the turn
+  // completes, but the store write can still be in flight. Wait briefly for
+  // the request to appear; without it there is no compaction to wait for.
+  const requestDeadline = Date.now() + COMPACTION_REQUEST_GRACE_MS;
+  let requested = false;
+  while (!requested && Date.now() < requestDeadline) {
+    const events = query();
+    if (events.some((event) => event.type === "COMPACTION_END")) {
+      requested = true;
+      break;
+    }
+    if (events.some((event) => event.type === "COMPACTION_REQUESTED"))
+      requested = true;
+    else await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (!requested) return null;
+  const deadline = Date.now() + COMPACTION_WAIT_MS;
+  while (Date.now() < deadline) {
+    for (const event of query()) {
+      if (event.type === "COMPACTION_END") {
+        const before = Number(event.payload?.tokens_before ?? 0);
+        const after = Number(event.payload?.tokens_after ?? before);
+        return { freed: before - after };
+      }
+      if (event.type === "COMPACTION_ABORTED") return null;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return null;
+}
+
+/** A cli tool call is a submission attempt when its command is _submit_result. */
+function isSubmitResultCall(tool: ToolDefinition, input: unknown): boolean {
+  if (tool.name !== "cli") return false;
+  const command = (input as { command?: unknown } | null)?.command;
+  return typeof command === "string" && /^\s*_submit_result\b/.test(command);
+}
+
+/**
+ * Clamp the text the model context absorbs from one tool result. Only the
+ * content blocks are shortened; details keep the full output for telemetry.
+ */
+function truncateToolResultText(
+  result: { content?: unknown },
+  maxChars: number,
+): void {
+  if (!Array.isArray(result.content)) return;
+  let budget = maxChars;
+  let truncated = 0;
+  for (const block of result.content as { type?: string; text?: string }[]) {
+    if (block?.type !== "text" || typeof block.text !== "string") continue;
+    if (truncated) {
+      block.text = "";
+      continue;
+    }
+    if (block.text.length <= budget) {
+      budget -= block.text.length;
+      continue;
+    }
+    const omitted = block.text.length - budget;
+    block.text =
+      block.text.slice(0, Math.max(0, budget)) +
+      `\n… [truncated ${omitted} chars — output too large; re-run the command with a narrower scope, e.g. grep … | head -50, or read a specific line range]`;
+    truncated = omitted;
+  }
+}
+
 function stopReasonMessage(stop: string, message?: string): string {
   if (stop === "length") {
-    return "Response exceeded the length limit; narrow the task scope.";
+    return "Context window filled up faster than compaction could reclaim it; split the task into smaller steps or use a model with a larger context.";
   }
   const code = message?.match(/^(\d{3}):/)?.[1];
   if (code === "401" || code === "403") return "Model auth failed (401/403)";

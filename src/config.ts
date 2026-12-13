@@ -74,6 +74,18 @@ const ConfigSchema = z.object({
       bwrap: BwrapConfigSchema.optional(),
     })
     .prefault({}),
+  worker: z
+    .object({
+      // LLM calls a worker may make inside one Run before its tool results
+      // degrade to an error message. A new Run (retry / continuation) resets
+      // the counter. Raise it for deep-research style tasks.
+      max_llm_calls: z.number().int().min(0).default(120),
+      // Single tool result characters forwarded to the model context.
+      // Larger output is truncated with a marker; full output stays in the
+      // durable tool telemetry.
+      tool_result_max_chars: z.number().int().min(200).default(8000),
+    })
+    .prefault({}),
   supervisor: z
     .object({
       max_turn_duration_sec: z.number().int().positive().default(1200),

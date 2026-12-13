@@ -308,29 +308,80 @@ it("aborts an in-flight SDK model request and accepts a later Run on that sessio
   }
 });
 
-it("resets the per-Run call budget after an exhausted Pizza turn", async () => {
+it("soft-lands an over-budget worker: steering warning, degraded tools, partial submission", async () => {
   let round = 0;
-  let exhausted = false;
+  const h = await pizzaHarness((body) => {
+    // A well-behaved model: once the budget steering warning arrives in the
+    // conversation, it stops exploring and submits a partial result.
+    const serialized = JSON.stringify(body.messages ?? []);
+    if (serialized.includes("LLM budget") || serialized.includes("budget is exhausted"))
+      return {
+        calls: [
+          submitResultCall(
+            { outcome: "completed", notice: "Partial", summary: "Partial findings" },
+            "budget-result",
+          ),
+        ],
+      };
+    return {
+      calls: [
+        // Distinct args per round so Pizza's identical-call loop guard
+        // stays out of the way and the Run reaches our call budget.
+        { name: "cli", args: { command: `_read missing-${++round}.txt` } },
+      ],
+    };
+  });
+  h.config.worker.max_llm_calls = 12;
+  try {
+    const id = h.task();
+    await h.app.workerLoop.tick(id);
+    // The Run completes through a real submission instead of failing.
+    assert.equal(h.app.store.runs.listIncomplete().length, 0);
+    const warning = h.app.events
+      .list(id)
+      .find((event) => (event.payload as { recovery?: string })?.recovery === "budget-warning");
+    assert.ok(warning, "budget steering warning should be emitted");
+    const task = h.app.store.tasks.get(id)!;
+    assert.equal(task.status, "completed");
+    assert.equal(task.result?.outcome, "completed");
+  } finally {
+    await h.close();
+  }
+});
+
+it("truncates oversized tool results before they reach the model context", async () => {
+  let round = 0;
   const h = await pizzaHarness(() =>
-    exhausted
-      ? { text: "New Run within budget" }
+    ++round === 1
+      ? {
+          calls: [
+            {
+              name: "cli",
+              args: { command: `node -e "console.log('x'.repeat(20000))"` },
+            },
+          ],
+        }
       : {
           calls: [
-            // Distinct args per round so Pizza's identical-call loop guard
-            // stays out of the way and the Run reaches our call budget.
-            { name: "cli", args: { command: `_read missing-${++round}.txt` } },
+            submitResultCall(
+              { outcome: "completed", notice: "Done", summary: "Finished" },
+              "truncate-result",
+            ),
           ],
         },
   );
+  h.config.worker.tool_result_max_chars = 2000;
   try {
     const id = h.task();
-    await assert.rejects(h.app.workerLoop.tick(id), /budget exceeded/);
-    const sent = h.requests.length;
-    exhausted = true;
-    h.app.submitConsole({ taskId: id, text: "New independent turn" });
     await h.app.workerLoop.tick(id);
-    assert.ok(h.requests.length > sent);
-    assert.equal(h.app.store.runs.listIncomplete().length, 0);
+    assert.equal(h.app.store.tasks.get(id)!.status, "completed");
+    // The follow-up model request must carry the truncated variant.
+    const followUp = h.requests.find((request) =>
+      JSON.stringify(request.messages ?? []).includes("[truncated"),
+    );
+    assert.ok(followUp, "truncation marker should reach the model context");
+    const blob = JSON.stringify(followUp.messages ?? []);
+    assert.ok(!blob.includes("x".repeat(5000)), "full 20k-char output must not reach the context");
   } finally {
     await h.close();
   }
@@ -565,7 +616,7 @@ it("keeps a truncated SDK turn failed when reconciling its durable completion", 
   }));
   try {
     const id = h.task();
-    await assert.rejects(h.app.workerLoop.tick(id), /length limit/);
+    await assert.rejects(h.app.workerLoop.tick(id), /Context window/);
     const session = h.app.store.sessions.getByOwner(id)!;
     const run = h.app.store.db
       .prepare("SELECT id FROM runs WHERE session_id=?")

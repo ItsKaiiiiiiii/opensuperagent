@@ -126,7 +126,7 @@ it("marks interrupted model execution failed and allows an explicit retry in the
   try {
     const id = h.task();
     const workspace = h.app.store.tasks.get(id)!.workspacePath;
-    await assert.rejects(h.app.workerLoop.tick(id), /length limit/);
+    await assert.rejects(h.app.workerLoop.tick(id), /Context window/);
     assert.equal(h.app.store.tasks.get(id)!.status, "failed");
     assert.ok(h.app.store.tasks.get(id)!.result?.summary);
     retry = true;

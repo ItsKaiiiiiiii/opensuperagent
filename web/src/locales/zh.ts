@@ -266,6 +266,10 @@ export const zh: Record<string, string> = {
   "details.persisted": "已持久化消息",
   "details.referencedSkills": "引用的 Skills",
   "details.relatedTasks": "关联任务",
+  "details.objective": "任务目标",
+  "details.expand": "展开全部",
+  "details.collapse": "收起",
+
   "details.requestReceived": "接收请求",
   "details.roundDone": "回合完成",
   "details.roundSuffix": "轮",

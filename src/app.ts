@@ -185,6 +185,7 @@ export class App {
       resolveRun: (session: { owner: string }) => this.resolveRun(session),
       routerSystemPrompt: () => this.routerPrompt(),
       redact: (message: string) => this.settings.redact(message),
+      workerBudget: config.worker,
     };
     // Shell runner keeps every Pizza facade in this process. Session runner
     // moves Worker facades into bwrap; Router and Watchdog stay in-process.

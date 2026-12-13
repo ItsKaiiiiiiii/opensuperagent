@@ -37,6 +37,12 @@ execution:
   #   pids_max: 128
   #   network: deny
 
+worker:
+  # LLM calls a worker may spend inside one Run; a continuation Run resets it.
+  max_llm_calls: 120
+  # Characters of one tool result forwarded to the model; the rest is truncated.
+  tool_result_max_chars: 8000
+
 supervisor:
   max_turn_duration_sec: 1200
   stall_after_sec: 1800

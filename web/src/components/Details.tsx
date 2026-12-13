@@ -172,18 +172,20 @@ export function DetailPanel({
           {task && selection?.kind === "task" && (
             <>
               <div className="detail-task-title">
-                <Status status={task.status} />
-                <h2>{task.objective}</h2>
-                <div className="inline-meta">
-                  <SourceIcon source={flow.origin?.source ?? "console"} />
-                  {sourceName(flow.origin?.source ?? "console")}
-                  <span>·</span>
-                  <RobotIcon />
-                  {task.definition.id}
-                  <span>·</span>
-                  {flow.runs.length}
-                  {" "}{tr("common.count.runs")}{" "}
+                <div className="detail-task-meta">
+                  <Status status={task.status} />
+                  <div className="inline-meta">
+                    <SourceIcon source={flow.origin?.source ?? "console"} />
+                    {sourceName(flow.origin?.source ?? "console")}
+                    <span>·</span>
+                    <RobotIcon />
+                    {task.definition.id}
+                    <span>·</span>
+                    {flow.runs.length}
+                    {" "}{tr("common.count.runs")}{" "}
+                  </div>
                 </div>
+                <ObjectiveCard text={task.objective} />
               </div>
               <div className="tab-bar">
                 <button
@@ -217,7 +219,7 @@ export function DetailPanel({
                         {tr("details.requestReceived")}{" "}
                         <time>{time(task.createdAt)}</time>
                       </h3>
-                      <p>{flow.origin?.preview ?? task.objective}</p>
+                      <p className="clamp-lines">{flow.origin?.preview ?? task.objective}</p>
                       <small>{flow.origin?.threadId ?? tr("details.noThread")}</small>
                     </div>
                   </div>
@@ -726,5 +728,27 @@ export function DetailPanel({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Compact, collapsible rendering of the task objective. */
+function ObjectiveCard({ text }: { text: string }) {
+  useLocale();
+  const [expanded, setExpanded] = useState(false);
+  const collapsible = text.length > 140 || text.split("\n").length > 3;
+  return (
+    <div className={`objective-card${expanded ? " expanded" : ""}`}>
+      <div className="objective-label">{tr("details.objective")}</div>
+      <p className="objective-text">{text}</p>
+      {collapsible && (
+        <button
+          type="button"
+          className="objective-toggle"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? tr("details.collapse") : tr("details.expand")}
+        </button>
+      )}
+    </div>
   );
 }

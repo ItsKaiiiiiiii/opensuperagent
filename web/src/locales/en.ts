@@ -266,6 +266,10 @@ export const en: Record<string, string> = {
   "details.persisted": "Persisted messages",
   "details.referencedSkills": "Referenced Skills",
   "details.relatedTasks": "Related tasks",
+  "details.objective": "Objective",
+  "details.expand": "Show more",
+  "details.collapse": "Show less",
+
   "details.requestReceived": "Receive a request",
   "details.roundDone": "Run completed",
   "details.roundSuffix": "rounds",
