@@ -27,10 +27,10 @@ import {
   CommandIcon,
   CpuIcon,
   GearSixIcon,
-  IdentificationCardIcon,
   ListIcon,
   MagnifyingGlassIcon,
   PaperPlaneTiltIcon,
+  PencilSimpleIcon,
   PlusIcon,
   PlugsConnectedIcon,
   RobotIcon,
@@ -38,6 +38,7 @@ import {
   SquaresFourIcon,
   StackIcon,
   TerminalWindowIcon,
+  TrashIcon,
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -48,6 +49,7 @@ import {
   setToken,
   subscribeEvents,
   type Overview,
+  type WorkerDefinition,
 } from "./api";
 import { Button } from "./components/ui/button";
 import {
@@ -58,6 +60,8 @@ import {
   DialogTitle,
 } from "./components/ui/dialog";
 import { DetailPanel, type Selection } from "./components/Details";
+import { WorkerEditor } from "./components/WorkerEditor";
+import { modelRef, useSettings } from "./lib/modelref";
 const SystemPage = lazy(() =>
   import("./pages/SystemPage").then((module) => ({
     default: module.SystemPage,
@@ -66,11 +70,6 @@ const SystemPage = lazy(() =>
 const ProvidersPage = lazy(() =>
   import("./pages/ProvidersPage").then((module) => ({
     default: module.ProvidersPage,
-  })),
-);
-const AgentsPage = lazy(() =>
-  import("./pages/AgentsPage").then((module) => ({
-    default: module.AgentsPage,
   })),
 );
 const RouterPage = lazy(() =>
@@ -96,7 +95,6 @@ type Page =
   | "skills"
   | "connections"
   | "providers"
-  | "agents"
   | "system";
 const pages: {
   id: Page;
@@ -146,12 +144,6 @@ const pages: {
     icon: CpuIcon,
     group: "nav.groupCapabilities",
   },
-  {
-    id: "agents",
-    label: "nav.agents",
-    icon: IdentificationCardIcon,
-    group: "nav.groupCapabilities",
-  },
 ];
 function initialPage(): Page {
   const hash = location.hash.slice(1);
@@ -161,6 +153,7 @@ function initialPage(): Page {
 }
 export default function App() {
   useLocale();
+  const settings = useSettings();
   const [page, setPage] = useState<Page>(initialPage);
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState("");
@@ -168,6 +161,9 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [newRequest, setNewRequest] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [editingWorker, setEditingWorker] = useState<
+    { definition: WorkerDefinition | null } | undefined
+  >(undefined);
   const [query, setQuery] = useState("");
   const [requestText, setRequestText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -581,10 +577,21 @@ export default function App() {
                       "workers.description",
                     )}
                     action={
-                      <span className="subtle-tag">
-                        <RobotIcon size={15} />
-                        {data.definitions.length}
-                        {" "}{tr("workers.countDefinitions")}{" "}
+                      <span className="heading-actions">
+                        <span className="subtle-tag">
+                          <RobotIcon size={15} />
+                          {data.definitions.length}
+                          {" "}{tr("workers.countDefinitions")}{" "}
+                        </span>
+                        <Button
+                          variant="outline"
+                          onClick={() =>
+                            setEditingWorker({ definition: null })
+                          }
+                        >
+                          <PlusIcon />
+                          {tr("workers.add")}
+                        </Button>
                       </span>
                     }
                   />
@@ -594,32 +601,70 @@ export default function App() {
                         (t) => t.definition.id === d.id,
                       );
                       return (
-                        <button
+                        <div
                           className="worker-card"
                           key={d.id}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => openWorker(d.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") openWorker(d.id);
+                          }}
                         >
                           <div className="worker-card-top">
                             <span className="object-icon teal">
                               <RobotIcon size={26} />
                             </span>
-                            <ArrowUpRightIcon size={19} />
+                            <span className="worker-card-actions">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                title={tr("workers.edit")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingWorker({ definition: d });
+                                }}
+                              >
+                                <PencilSimpleIcon />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                title={tr("workers.delete")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!confirm(tr("workers.deleteConfirm", { v0: d.id }))) return;
+                                  void api
+                                    .deleteDefinition(d.id)
+                                    .then(() => refresh())
+                                    .catch((err) => notify(String(err), true));
+                                }}
+                              >
+                                <TrashIcon />
+                              </Button>
+                              <ArrowUpRightIcon size={19} />
+                            </span>
                           </div>
                           <h2>{d.id}</h2>
                           <p>{tr(d.description)}</p>
                           <div className="worker-model">
                             <CpuIcon size={15} />
-                            <span>{d.model}</span>
+                            {(() => {
+                              const ref = modelRef(d, settings);
+                              return (
+                                <span>
+                                  {ref.primary}
+                                  {ref.secondary && (
+                                    <small className="worker-model-resolved">
+                                      {ref.secondary}
+                                    </small>
+                                  )}
+                                </span>
+                              );
+                            })()}
                           </div>
-                          {d.agentRef && (
-                            <div className="worker-model">
-                              <IdentificationCardIcon size={15} />
-                              <span>
-                                {tr("agents.pinned")} {d.agentRef.agentId}@
-                                {d.agentRef.version}
-                              </span>
-                            </div>
-                          )}
                           <div className="worker-capabilities">
                             <span>
                               {d.tools.length}
@@ -653,10 +698,31 @@ export default function App() {
                               {" "}{tr("common.count.tasks")}{" "}
                             </span>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
+                  {editingWorker && (
+                    <WorkerEditor
+                      definition={editingWorker.definition}
+                      skills={data.skills.map((skill) => skill.name)}
+                      skillDescriptions={Object.fromEntries(
+                        data.skills.map((skill) => [skill.name, skill.description]),
+                      )}
+                      profiles={[
+                        ...new Set(data.definitions.map((d) => d.model)),
+                      ]}
+                      open={editingWorker !== undefined}
+                      onOpenChange={(open) => {
+                        if (!open) setEditingWorker(undefined);
+                      }}
+                      onSaved={() => {
+                        setEditingWorker(undefined);
+                        notify(tr("workers.saved"));
+                        void refresh();
+                      }}
+                    />
+                  )}
                   {!data.definitions.length && (
                     <EmptyState title={tr("workers.empty")}>
                       {tr("workers.emptyHint")}{" "}
@@ -678,6 +744,8 @@ export default function App() {
                   data={data}
                   onSkill={openSkill}
                   onWorker={openWorker}
+                  refresh={refresh}
+                  notify={notify}
                 />
               )}
               {page === "connections" && (
@@ -694,15 +762,6 @@ export default function App() {
                   }
                 >
                   <ProvidersPage data={data} />
-                </Suspense>
-              )}
-              {page === "agents" && (
-                <Suspense
-                  fallback={
-                    <div className="loading-state">{tr("shell.loading")}</div>
-                  }
-                >
-                  <AgentsPage data={data} />
                 </Suspense>
               )}
               {page === "system" && (

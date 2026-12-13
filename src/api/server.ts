@@ -10,13 +10,68 @@ import type { App } from "../app.js";
 import { parseListen } from "../config.js";
 import { newId } from "../ids.js";
 import { HttpError, readBody, parseBody } from "../channels/http.js";
-import { AgentError } from "../agents/store.js";
 import { SettingsError } from "../settings/store.js";
 import { LlmClient } from "../llm/client.js";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { ConsoleView } from "./console-view.js";
 
 type SseClient = { res: ServerResponse; id: string };
+
+const WorkerDefinitionInput = z.object({
+  description: z.string().trim().min(1).max(2_000),
+  systemPrompt: z.string().trim().min(1).max(100_000),
+  model: z.string().trim().min(1).max(100),
+  tools: z
+    .array(z.string().trim().min(1).max(80))
+    .min(1)
+    .max(40),
+  skills: z.array(z.string().trim().min(1).max(80)).max(40).default([]),
+  cli: z.object({ allowShell: z.boolean() }).optional(),
+  modelSelection: z
+    .object({
+      providerId: z.string().trim().min(1).max(60),
+      model: z.string().trim().min(1).max(200),
+    })
+    .nullable()
+    .optional(),
+});
+
+/** Validated custom worker definition; the id comes from the URL. */
+function parseWorkerDefinition(id: string, input: unknown) {
+  if (!/^[a-zA-Z0-9_-]{1,60}$/.test(id))
+    throw new HttpError(400, "Worker id must be alphanumeric, dash or underscore");
+  const parsed = WorkerDefinitionInput.parse(input);
+  return {
+    id,
+    description: parsed.description,
+    systemPrompt: parsed.systemPrompt,
+    model: parsed.model,
+    tools: parsed.tools,
+    skills: parsed.skills,
+    ...(parsed.cli ? { cli: parsed.cli } : {}),
+    ...(parsed.modelSelection ? { modelSelection: parsed.modelSelection } : {}),
+  };
+}
+
+function validateModelSelection(
+  app: App,
+  spec: { modelSelection?: { providerId: string; model: string } },
+): void {
+  const selection = spec.modelSelection;
+  if (!selection) return;
+  let provider: { models: string[] };
+  try {
+    provider = app.settings.provider(selection.providerId);
+  } catch {
+    throw new HttpError(404, `Unknown provider ${selection.providerId}`);
+  }
+  if (!provider.models.includes(selection.model))
+    throw new HttpError(
+      400,
+      `Model ${selection.model} is not configured on ${selection.providerId}`,
+    );
+}
+
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -168,8 +223,14 @@ export class ApiServer {
         /^\/api\/settings\/providers\/[^/]+$/.test(path)
       ) {
         const providerId = decodeURIComponent(path.split("/")[4]!);
-        if (this.app.agents.usesProvider(providerId))
-          throw new SettingsError("Provider is in use by an agent version", 409);
+        const usedBy = this.app.store.catalog
+          .listActiveDefinitions()
+          .find((d) => d.modelSelection?.providerId === providerId);
+        if (usedBy)
+          throw new SettingsError(
+            `Provider is in use by worker ${usedBy.id}`,
+            409,
+          );
         return json(res, 200, this.app.settings.removeProvider(providerId));
       }
       if (req.method === "PUT" && path === "/api/settings/routing") {
@@ -224,6 +285,47 @@ export class ApiServer {
           latencyMs: Date.now() - started,
         });
       }
+      // Probe a provider configuration without saving it first. The apiKey
+      // is used for this call only and never stored here.
+      if (req.method === "POST" && path === "/api/settings/probe") {
+        const body = z
+          .object({
+            protocol: z.enum(["openai-compatible", "anthropic"]),
+            baseUrl: z.string().trim().min(1).max(2000),
+            apiKey: z.string().max(500).default(""),
+            providerId: z.string().max(60).default(""),
+            model: z.string().trim().max(200).default(""),
+            action: z.enum(["models", "test"]).default("models"),
+          })
+          .parse(await readJson(req));
+        // An empty key falls back to the stored key of that provider, so
+        // editing a provider does not require re-entering the secret.
+        let apiKey = body.apiKey;
+        if (!apiKey && body.providerId) {
+          try {
+            apiKey = this.app.settings.provider(body.providerId).apiKey;
+          } catch {
+            apiKey = "";
+          }
+        }
+        const client = new LlmClient({
+          provider: body.providerId || "probe",
+          protocol: body.protocol,
+          baseUrl: body.baseUrl,
+          apiKey,
+        });
+        if (body.action === "models")
+          return json(res, 200, { models: await client.models() });
+        if (!body.model) throw new HttpError(400, "Select a model to test");
+        const started = Date.now();
+        await client.test(body.model);
+        return json(res, 200, {
+          ok: true,
+          latencyMs: Date.now() - started,
+          model: body.model,
+        });
+      }
+
       if (
         req.method === "POST" &&
         /^\/api\/settings\/providers\/[^/]+\/(models|test)$/.test(path)
@@ -280,44 +382,6 @@ export class ApiServer {
       }
 
       const view = new ConsoleView(this.app);
-      if (req.method === "GET" && path === "/api/agents")
-        return json(res, 200, this.app.agents.snapshot());
-      if (req.method === "POST" && path === "/api/agents") {
-        const result = this.app.agents.create(await readJson(req));
-        this.app.events.emit({
-          scope: "system",
-          kind: "agents",
-          summary: "Custom agent created",
-        });
-        return json(res, 200, result);
-      }
-      if (req.method === "POST" && /^\/api\/agents\/[^/]+\/versions$/.test(path)) {
-        const id = decodeURIComponent(path.split("/")[3]!);
-        const result = this.app.agents.addVersion(id, await readJson(req));
-        this.app.events.emit({
-          scope: "system",
-          kind: "agents",
-          summary: `Agent ${id} saved a new version`,
-        });
-        return json(res, 200, result);
-      }
-      if (req.method === "PATCH" && /^\/api\/agents\/[^/]+$/.test(path)) {
-        const id = decodeURIComponent(path.split("/")[3]!);
-        return json(res, 200, this.app.agents.rename(id, await readJson(req)));
-      }
-      if (req.method === "DELETE" && /^\/api\/agents\/[^/]+$/.test(path)) {
-        const id = decodeURIComponent(path.split("/")[3]!);
-        return json(res, 200, this.app.agents.remove(id));
-      }
-      if (req.method === "PUT" && path === "/api/agents/bindings") {
-        const result = this.app.agents.saveBindings(await readJson(req));
-        this.app.events.emit({
-          scope: "system",
-          kind: "agents",
-          summary: "Agent version bindings updated",
-        });
-        return json(res, 200, result);
-      }
       if (req.method === "GET" && path === "/api/overview") {
         return json(res, 200, view.overview());
       }
@@ -356,6 +420,50 @@ export class ApiServer {
             truncated: f.content.length > 262144,
           })),
         });
+      }
+
+      if (req.method === "PUT" && /^\/api\/skills\/[^/]+$/.test(path)) {
+        const name = decodeURIComponent(path.split("/")[3]!);
+        if (!/^[a-zA-Z0-9_-]{1,80}$/.test(name))
+          throw new HttpError(400, "Skill name must be alphanumeric, dash or underscore");
+        const body = z
+          .object({
+            description: z.string().trim().min(1).max(2_000),
+            body: z.string().max(200_000).default(""),
+          })
+          .parse(await readJson(req));
+        const existing = this.app.store.catalog.getSkillFiles(name);
+        const skillMd =
+          `---\nname: ${name}\ndescription: ${body.description}\n---\n\n` +
+          body.body.replace(/^\n+/, "");
+        const files = [
+          { path: "SKILL.md", content: Buffer.from(skillMd, "utf8"), mode: 0o644 },
+          // Other files of an existing skill are preserved untouched.
+          ...existing.filter((f) => f.path !== "SKILL.md"),
+        ];
+        this.app.store.catalog.upsertSkill(name, body.description);
+        this.app.store.catalog.replaceSkillFiles(name, files);
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: `Skill ${name} saved`,
+        });
+        return json(res, 200, { skills: this.app.store.catalog.listSkills() });
+      }
+
+      if (req.method === "DELETE" && /^\/api\/skills\/[^/]+$/.test(path)) {
+        const name = decodeURIComponent(path.split("/")[3]!);
+        const skill = this.app.store.catalog
+          .listSkills()
+          .find((item) => item.name === name);
+        if (!skill) return json(res, 404, { error: "not found" });
+        this.app.store.catalog.deleteSkill(name);
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: `Skill ${name} deleted`,
+        });
+        return json(res, 200, { skills: this.app.store.catalog.listSkills() });
       }
 
       if (req.method === "GET" && path === "/api/tasks") {
@@ -435,6 +543,43 @@ export class ApiServer {
         return json(res, 200, {
           definitions: this.app.store.catalog.listActiveDefinitions(),
         });
+      }
+
+      if (
+        req.method === "PUT" &&
+        /^\/api\/definitions\/[^/]+$/.test(path)
+      ) {
+        const id = decodeURIComponent(path.split("/")[3]!);
+        const spec = parseWorkerDefinition(id, await readJson(req));
+        validateModelSelection(this.app, spec);
+        this.app.store.catalog.upsertDefinition(spec);
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: `Worker definition ${id} saved`,
+        });
+        return json(res, 200, { definitions: this.app.store.catalog.listActiveDefinitions() });
+      }
+
+      if (
+        req.method === "DELETE" &&
+        /^\/api\/definitions\/[^/]+$/.test(path)
+      ) {
+        const id = decodeURIComponent(path.split("/")[3]!);
+        const open = this.app.store.tasks
+          .listOpen()
+          .find((task) => task.definition.id === id);
+        if (open)
+          throw new HttpError(409, `Worker ${id} still has open tasks`);
+        const existing = this.app.store.catalog.getDefinition(id);
+        if (!existing) return json(res, 404, { error: "not found" });
+        this.app.store.catalog.setActive(id, false);
+        this.app.events.emit({
+          scope: "system",
+          kind: "settings",
+          summary: `Worker definition ${id} deactivated`,
+        });
+        return json(res, 200, { definitions: this.app.store.catalog.listActiveDefinitions() });
       }
 
       if (req.method === "GET" && path === "/api/skills") {
@@ -520,9 +665,7 @@ export class ApiServer {
       json(res, 404, { error: "not found" });
     } catch (err) {
       const status =
-        err instanceof HttpError ||
-        err instanceof SettingsError ||
-        err instanceof AgentError
+        err instanceof HttpError || err instanceof SettingsError
           ? err.status
           : err instanceof ZodError || err instanceof SyntaxError
             ? 400

@@ -1,4 +1,3 @@
-import type { AgentRuntime } from "../agents/runtime.js";
 import { triggerText } from "../ingress/text.js";
 import type { DataPaths } from "../paths.js";
 import type { Store } from "../storage/index.js";
@@ -19,7 +18,7 @@ export class RouterLoop {
     private readonly sessions: SessionManager,
     private readonly config: AppConfig,
     private readonly paths: DataPaths | undefined,
-    private readonly agents: AgentRuntime,
+    private readonly routerPrompt: () => string,
   ) {}
 
   async tick(): Promise<boolean> {
@@ -35,9 +34,8 @@ export class RouterLoop {
 
     this.running = true;
     try {
-      await this.sessions.syncPin("router", this.agents.pinToken("router"));
       const handle = await this.sessions.open("router", {
-        systemPrompt: this.agents.routerPrompt(),
+        systemPrompt: this.routerPrompt(),
         model: this.config.models.router,
       });
 

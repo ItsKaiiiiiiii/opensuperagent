@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentRuntime } from "../agents/runtime.js";
 import type { AppConfig } from "../config.js";
 import type { EventBus } from "../events/bus.js";
 import type { DataPaths } from "../paths.js";
@@ -45,7 +44,6 @@ export class WatchdogLoop {
     private readonly paths: DataPaths,
     private readonly events: EventBus,
     private readonly config: AppConfig,
-    private readonly agents: AgentRuntime,
   ) {}
 
   async tick(): Promise<boolean> {
@@ -54,12 +52,8 @@ export class WatchdogLoop {
     if (!this.sessions.isIdle(WATCHDOG_OWNER)) return false;
     if (this.store.inbox.listPending(WATCHDOG_OWNER).length === 0) return false;
 
-    await this.sessions.syncPin(
-      WATCHDOG_OWNER,
-      this.agents.pinToken("watchdog"),
-    );
     const handle = await this.sessions.open(WATCHDOG_OWNER, {
-      systemPrompt: this.agents.watchdogPrompt(),
+      systemPrompt: buildWatchdogSystemPrompt(),
     });
     const batch = this.sessions.beginRun(WATCHDOG_OWNER, (items) =>
       this.formatBatch(items),

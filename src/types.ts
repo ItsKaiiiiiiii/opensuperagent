@@ -39,11 +39,6 @@ export type SubmitOutcome = "completed" | "failed" | "needs_input";
 
 export type SourceKind = "console" | "feishu" | "github" | "webhook" | "system";
 
-export interface AgentVersionRef {
-  agentId: string;
-  version: number;
-}
-
 export interface ModelSelection {
   providerId: string;
   model: string;
@@ -59,11 +54,9 @@ export interface WorkerDefinitionSpec {
   /** Policy for Pizza's native CLI; underscore commands share one tool. */
   cli?: { allowShell: boolean };
   skills: string[];
-  /** Set when this snapshot was taken from a pinned agent version. */
-  agentRef?: AgentVersionRef;
   /**
-   * Provider model from that version. When set, the run uses it instead of
-   * resolving `model` as a routing profile.
+   * Provider/model override. When set, runs use it instead of resolving
+   * `model` as a routing profile.
    */
   modelSelection?: ModelSelection;
 }

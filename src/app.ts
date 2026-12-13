@@ -17,9 +17,13 @@ import {
 } from "./execution/backend/index.js";
 import { SessionManager, type FacadeFactory } from "./session/index.js";
 import { ensurePizzaRuntime } from "./session/pizza-agent.js";
-import { AgentRuntime, AgentStore } from "./agents/index.js";
 import { RouterTools, RouterLoop } from "./router/index.js";
+import { buildRouterSystemPrompt } from "./router/prompts.js";
 import { WorkerControls, WorkerLoop } from "./worker/index.js";
+import { buildWorkerPrompt } from "./worker/loop.js";
+import { readProjectContext } from "./worker/project-context.js";
+import { buildWatchdogSystemPrompt } from "./watchdog/index.js";
+import type { ModelSelection } from "./types.js";
 import { Supervisor } from "./supervisor/index.js";
 import { WatchdogLoop } from "./watchdog/index.js";
 import { Scheduler } from "./schedule/index.js";
@@ -68,8 +72,6 @@ export class App {
   readonly watchdogLoop: WatchdogLoop;
   readonly supervisor: Supervisor;
   readonly settings: SettingsStore;
-  readonly agents: AgentStore;
-  readonly agentRuntime: AgentRuntime;
   readonly adapters: Adapters;
   readonly githubPolling: GithubPolling;
   readonly feishuConnection: FeishuConnection;
@@ -108,17 +110,6 @@ export class App {
         ? loadLlmConfig(process.cwd(), this.paths.root)
         : opts.legacyLlm,
     );
-    this.agents = new AgentStore(this.paths.root, {
-      routerInstructions: config.router.instructions,
-      lookupProvider: (id) => {
-        try {
-          return { models: this.settings.provider(id).models };
-        } catch {
-          return null;
-        }
-      },
-    });
-    this.agentRuntime = new AgentRuntime(this.agents, this.store, config);
     this.adapters = new Adapters(this.settings, this.store);
     this.ingress = new Ingress(this.store, this.paths, config, (source) => {
       // Schedules are internal: they are declared in the same config file that
@@ -165,8 +156,8 @@ export class App {
         void this.stopTaskExecution(taskId, operationId);
       },
       {
-        get: (id) => this.agentRuntime.definition(id),
-        list: () => this.agentRuntime.definitions(),
+        get: (id) => this.store.catalog.getDefinition(id),
+        list: () => this.store.catalog.listActiveDefinitions(),
       },
     );
     this.workerControls = new WorkerControls(
@@ -187,8 +178,8 @@ export class App {
         this.settings.resolve(owner, profile),
       resolveSelection: (selection: { providerId: string; model: string }) =>
         this.settings.resolveSelection(selection),
-      resolveRun: (session: { owner: string }) => this.agentRuntime.resolveRun(session),
-      routerSystemPrompt: () => this.agentRuntime.routerPrompt(),
+      resolveRun: (session: { owner: string }) => this.resolveRun(session),
+      routerSystemPrompt: () => this.routerPrompt(),
       redact: (message: string) => this.settings.redact(message),
     };
     // Shell runner keeps every Pizza facade in this process. Session runner
@@ -208,7 +199,7 @@ export class App {
       this.sessions,
       config,
       this.paths,
-      this.agentRuntime,
+      () => this.routerPrompt(),
     );
     this.workerLoop = new WorkerLoop(
       this.store,
@@ -225,7 +216,6 @@ export class App {
       this.paths,
       this.events,
       config,
-      this.agentRuntime,
     );
     this.supervisor = new Supervisor(
       this.store,
@@ -259,6 +249,10 @@ export class App {
     ensureDataDirs(this.paths.root);
     this.lock.acquire();
 
+    const migrated = this.migrateLegacyWorkerTools();
+    if (migrated > 0)
+      console.log(`[recover] migrated ${migrated} legacy worker definitions`);
+
     const ops = this.runner.recoverIncomplete();
     if (ops > 0) console.log(`[recover] finalized ${ops} operations`);
 
@@ -272,10 +266,9 @@ export class App {
 
     if (!this.hasTestFacade && this.settings.ready) {
       await this.sessions.open("router", {
-        systemPrompt: this.agentRuntime.routerPrompt(),
+        systemPrompt: this.routerPrompt(),
         model: this.config.models.router,
       });
-      this.sessions.rememberPin("router", this.agentRuntime.pinToken("router"));
     }
 
     this.delivery.recoverInterrupted();
@@ -352,6 +345,69 @@ export class App {
       this.handleStop(result.decision.taskId);
     }
     return result;
+  }
+
+  /**
+   * Pre-native-CLI definitions list bare command names (read/write/edit/skill)
+   * plus task verbs (exec/start/stop/submit_result) that no longer exist.
+   * Rewrite them once so editing a definition never silently drops its tools.
+   */
+  private migrateLegacyWorkerTools(): number {
+    const RENAME: Record<string, string> = {
+      read: "_read",
+      write: "_write",
+      edit: "_edit",
+      skill: "_skill",
+    };
+    const DROP = new Set(["exec", "start", "stop", "submit_result", "_submit_result"]);
+    let count = 0;
+    for (const { spec, active } of this.store.catalog.listDefinitions()) {
+      const tools = [
+        ...new Set(
+          spec.tools
+            .map((name) => RENAME[name] ?? name)
+            .filter((name) => !DROP.has(name)),
+        ),
+      ];
+      if (tools.join("") === spec.tools.join("")) continue;
+      try {
+        this.store.catalog.upsertDefinition({ ...spec, tools }, active);
+        count += 1;
+      } catch {
+        // Leave unmigratable definitions untouched; the runtime error names them.
+      }
+    }
+    return count;
+  }
+
+  /** Router prompt rebuilt per call so definition edits apply at once. */
+  routerPrompt(): string {
+    return buildRouterSystemPrompt(
+      this.config,
+      this.store.catalog.listActiveDefinitions(),
+      this.config.router.instructions,
+    );
+  }
+
+  /** System prompt and model selection for the next run of this session. */
+  resolveRun(session: { owner: string }): {
+    systemPrompt: string;
+    selection: ModelSelection | null;
+  } {
+    if (session.owner === "router")
+      return { systemPrompt: this.routerPrompt(), selection: null };
+    if (session.owner === "watchdog")
+      return { systemPrompt: buildWatchdogSystemPrompt(), selection: null };
+    const task = this.store.tasks.get(session.owner);
+    if (!task) throw new Error(`Worker session ${session.owner} has no task`);
+    return {
+      systemPrompt: buildWorkerPrompt(
+        task.definition.systemPrompt,
+        task.definition.skills,
+        readProjectContext(task.workspacePath),
+      ),
+      selection: task.definition.modelSelection ?? null,
+    };
   }
 
   submitExternal(input: IngressInput): IngressResult {

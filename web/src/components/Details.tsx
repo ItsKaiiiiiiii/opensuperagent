@@ -25,6 +25,7 @@ import {
 } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { EmptyState, SourceIcon, Status, EventFeed } from "./shared";
+import { modelRef, useSettings } from "../lib/modelref";
 export type Selection = {
   kind: "task" | "worker" | "skill" | "source";
   id: string;
@@ -45,6 +46,7 @@ export function DetailPanel({
   notify: (text: string, error?: boolean) => void;
 }) {
   useLocale();
+  const settings = useSettings();
   const [flow, setFlow] = useState<TaskFlow | null>(null);
   const [skill, setSkill] = useState<SkillDetail | null>(null);
   const [error, setError] = useState("");
@@ -462,7 +464,10 @@ export function DetailPanel({
               <div className="definition-spec">
                 <div>
                   <span>{tr("common.model")}</span>
-                  <b>{worker.model}</b>
+                  <b>{modelRef(worker, settings).primary}</b>
+                  {modelRef(worker, settings).secondary && (
+                    <small>{modelRef(worker, settings).secondary}</small>
+                  )}
                 </div>
               </div>
               <h3 className="detail-section-heading">{tr("details.toolPerms")}</h3>

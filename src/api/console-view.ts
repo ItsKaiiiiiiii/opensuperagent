@@ -82,12 +82,12 @@ export class ConsoleView {
     const routerRuns = this.runs("router");
     return {
       tasks,
-      definitions: this.app.agentRuntime.definitions(),
+      definitions: store.catalog.listActiveDefinitions(),
       skills: store.catalog.listSkills(),
       sources,
       router: {
         model: routerModelLabel(this.app),
-        instructions: this.app.agentRuntime.routerInstructions(),
+        instructions: this.app.config.router.instructions,
         runs: routerRuns,
         queued: store.inbox.listPending("router").length,
         active: routerRuns.some(
@@ -308,11 +308,7 @@ export class ConsoleView {
 }
 
 function routerModelLabel(app: App): string {
-  const pin = app.agents.pinned("router");
-  const selected =
-    pin?.parameters.providerId && pin.parameters.model
-      ? { providerId: pin.parameters.providerId, model: pin.parameters.model }
-      : app.settings.routing.router;
+  const selected = app.settings.routing.router;
   return selected
     ? `${selected.providerId} / ${selected.model}`
     : app.config.models.router;

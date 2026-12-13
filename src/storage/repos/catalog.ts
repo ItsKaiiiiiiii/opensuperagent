@@ -21,6 +21,14 @@ export class CatalogRepo {
       .run(spec.id, JSON.stringify(spec), active ? 1 : 0, nowIso());
   }
 
+  setActive(id: string, active: boolean): void {
+    this.db
+      .prepare(
+        "UPDATE worker_definitions SET active = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(active ? 1 : 0, nowIso(), id);
+  }
+
   getDefinition(id: string): WorkerDefinitionSpec | null {
     const r = row<{ spec: string }>(
       this.db
@@ -28,6 +36,17 @@ export class CatalogRepo {
         .get(id),
     );
     return r ? (JSON.parse(r.spec) as WorkerDefinitionSpec) : null;
+  }
+
+  listDefinitions(): { spec: WorkerDefinitionSpec; active: boolean }[] {
+    return rows<{ spec: string; active: number }>(
+      this.db
+        .prepare("SELECT spec, active FROM worker_definitions ORDER BY id")
+        .all(),
+    ).map((r) => ({
+      spec: JSON.parse(r.spec) as WorkerDefinitionSpec,
+      active: r.active === 1,
+    }));
   }
 
   listActiveDefinitions(): WorkerDefinitionSpec[] {
@@ -80,6 +99,11 @@ export class CatalogRepo {
       description: r.description,
       updatedAt: r.updated_at,
     }));
+  }
+
+  deleteSkill(name: string): void {
+    this.db.prepare("DELETE FROM skill_files WHERE skill_name = ?").run(name);
+    this.db.prepare("DELETE FROM skills WHERE name = ?").run(name);
   }
 
   getSkillFiles(skillName: string): SkillFile[] {

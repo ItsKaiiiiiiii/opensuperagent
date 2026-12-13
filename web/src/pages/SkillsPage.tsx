@@ -7,19 +7,31 @@ import {
   ArrowUpRightIcon,
   MagnifyingGlassIcon,
 } from "@phosphor-icons/react";
+import {
+  PencilSimpleIcon,
+  PlusIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
+import { api } from "../api";
+import { SkillEditor } from "../components/SkillEditor";
 import { Button } from "../components/ui/button";
 import { PageHeading, EmptyState } from "../components/shared";
 export function SkillsPage({
   data,
   onSkill,
   onWorker,
+  refresh,
+  notify,
 }: {
   data: Overview;
   onSkill: (id: string) => void;
   onWorker: (id: string) => void;
+  refresh: () => Promise<void> | void;
+  notify: (text: string, error?: boolean) => void;
 }) {
   useLocale();
   const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<{ skill: string | null } | undefined>(undefined);
   const skills = data.skills.filter((s) =>
     `${s.name} ${s.description}`.toLowerCase().includes(search.toLowerCase()),
   );
@@ -32,10 +44,16 @@ export function SkillsPage({
           "skills.description",
         )}
         action={
-          <span className="subtle-tag">
-            <BooksIcon size={15} />
-            {data.skills.length}
-            {" "}{tr("skills.count")}{" "}
+          <span className="heading-actions">
+            <span className="subtle-tag">
+              <BooksIcon size={15} />
+              {data.skills.length}
+              {" "}{tr("skills.count")}{" "}
+            </span>
+            <Button variant="outline" onClick={() => setEditing({ skill: null })}>
+              <PlusIcon />
+              {tr("skills.add")}
+            </Button>
           </span>
         }
       />
@@ -90,6 +108,32 @@ export function SkillsPage({
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label={tr("skills.edit")}
+                  onClick={() => setEditing({ skill: skill.name })}
+                >
+                  <PencilSimpleIcon />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={tr("skills.delete")}
+                  onClick={() => {
+                    if (!confirm(tr("skills.deleteConfirm", { v0: skill.name })))
+                      return;
+                    void api
+                      .deleteSkill(skill.name)
+                      .then(() => {
+                        notify(tr("skills.deleted"));
+                        void refresh();
+                      })
+                      .catch((err) => notify(String(err), true));
+                  }}
+                >
+                  <TrashIcon />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
                   aria-label={tr("common.view", { v0: skill.name })}
                   onClick={() => onSkill(skill.name)}
                 >
@@ -105,6 +149,20 @@ export function SkillsPage({
           </EmptyState>
         )}
       </section>
+      {editing && (
+        <SkillEditor
+          skill={editing.skill}
+          open={editing !== undefined}
+          onOpenChange={(open) => {
+            if (!open) setEditing(undefined);
+          }}
+          onSaved={() => {
+            setEditing(undefined);
+            notify(tr("skills.saved"));
+            void refresh();
+          }}
+        />
+      )}
       <div className="architecture-note">
         <BooksIcon size={22} />
         <div>

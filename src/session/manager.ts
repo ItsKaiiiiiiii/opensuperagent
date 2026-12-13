@@ -26,9 +26,6 @@ export type FacadeFactory = (input: {
 
 export class SessionManager {
   private readonly facades = new Map<string, SessionFacadeHandle>();
-  /** Pin token captured when the role session was opened. */
-  private readonly pins = new Map<string, string>();
-
   constructor(
     private readonly store: Store,
     private readonly paths: DataPaths,
@@ -61,26 +58,6 @@ export class SessionManager {
 
   get(owner: string): SessionFacadeHandle | undefined {
     return this.facades.get(owner);
-  }
-
-  /**
-   * Remember which agent version this role session was opened with.
-   * When the pin changes and the role is idle, drop the facade so the next
-   * open rebuilds tools. Model and instructions are also refreshed per run.
-   */
-  async syncPin(owner: string, token: string): Promise<void> {
-    const known = this.pins.get(owner);
-    if (known === undefined) {
-      this.pins.set(owner, token);
-      return;
-    }
-    if (known === token || !this.isIdle(owner)) return;
-    await this.close(owner);
-    this.pins.set(owner, token);
-  }
-
-  rememberPin(owner: string, token: string): void {
-    this.pins.set(owner, token);
   }
 
   async close(owner: string): Promise<void> {
