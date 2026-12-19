@@ -213,7 +213,7 @@ export function ChannelDialog({
           </DialogTitle>
           <DialogDescription>{tr("channels.dialogBody")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(e) => void save(e)}>
+        <form className="settings-form" onSubmit={(e) => void save(e)}>
           {!isEdit && (
             <label>
               {tr("channels.field.type")}
