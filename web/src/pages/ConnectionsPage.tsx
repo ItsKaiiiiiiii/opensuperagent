@@ -3,7 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type Overview, type InboundMessage } from "../api";
 import { ChannelDialog } from "../components/ChannelDialog";
 import { AdapterConfigDialog, type AdapterId } from "../components/AdapterSettings";
-import type { ChannelInstanceInfo, ChannelLiveStatus } from "../api";
+import type { ChannelInstanceInfo, ChannelLiveStatus, MultiChannelType } from "../api";
+
+/** Channel platforms managed as multi-instance bots. */
+const MULTI: MultiChannelType[] = ["discord", "telegram", "dingtalk"];
 import type { Selection } from "../components/Details";
 import {
   PlusIcon,
@@ -41,7 +44,7 @@ export function ConnectionsPage({
   const [dialog, setDialog] = useState<{
     open: boolean;
     existing: ChannelInstanceInfo | null;
-    type: "discord" | "telegram" | null;
+    type: MultiChannelType | null;
   }>({ open: false, existing: null, type: null });
   const [singletonDialog, setSingletonDialog] = useState<AdapterId | null>(null);
   const singletons: AdapterId[] = ["github", "feishu", "webhook"];
@@ -92,7 +95,7 @@ export function ConnectionsPage({
       />
       <div className="connections-grid">
         {data.sources.map((s) => {
-          const multi = ["discord", "telegram"].includes(s.id);
+          const multi = MULTI.includes(s.id as MultiChannelType);
           const Tag = (multi ? "div" : "button") as "button";
           return (
           <Tag
@@ -101,7 +104,7 @@ export function ConnectionsPage({
             onClick={() => {
               if (singletons.includes(s.id as AdapterId)) {
                 setSingletonDialog(s.id as AdapterId);
-              } else if (!["discord", "telegram"].includes(s.id)) {
+              } else if (!multi) {
                 onSelect({ kind: "source", id: s.id });
               }
             }}
@@ -110,14 +113,14 @@ export function ConnectionsPage({
               <span className={`object-icon source-${s.id}`}>
                 <SourceIcon source={s.id} size={25} />
               </span>
-              {["discord", "telegram"].includes(s.id) ? (
+              {multi ? (
                 <span
                   className="card-add"
                   role="button"
                   title={tr("channels.add")}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setDialog({ open: true, existing: null, type: s.id as "discord" | "telegram" });
+                    setDialog({ open: true, existing: null, type: s.id as MultiChannelType });
                   }}
                 >
                   <PlusIcon size={13} />
@@ -136,9 +139,11 @@ export function ConnectionsPage({
                     ? tr("connections.githubDesc")
                     : s.id === "webhook"
                       ? tr("connections.webhookDesc")
-                      : tr("connections.otherDesc")}
+                      : s.id === "dingtalk"
+                        ? tr("connections.dingtalkDesc")
+                        : tr("connections.otherDesc")}
             </p>
-            {["discord", "telegram"].includes(s.id) ? (
+            {multi ? (
               <div className="card-instances">
                 {!instances.some((i) => i.type === s.id) ? (
                   <p className="card-empty-hint">{tr("channels.emptyHintShort")}</p>

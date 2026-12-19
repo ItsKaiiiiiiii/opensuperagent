@@ -43,13 +43,16 @@ export interface JournalEvent {
   payload: unknown;
   createdAt: string;
 }
+/** Channel platforms managed as multi-instance bots. */
+export type MultiChannelType = "discord" | "telegram" | "dingtalk";
 export type ChannelInstanceInfo = {
   id: string;
-  type: "discord" | "telegram";
+  type: MultiChannelType;
   name: string;
   enabled: boolean;
   config: Record<string, unknown>;
   tokenConfigured?: boolean;
+  clientSecretConfigured?: boolean;
   createdAt: string;
 };
 
@@ -438,7 +441,7 @@ export const api = {
   saveChannel: (
     id: string | null,
     input: {
-      type: "discord" | "telegram";
+      type: MultiChannelType;
       name: string;
       enabled: boolean;
       config: Record<string, unknown>;
@@ -450,10 +453,13 @@ export const api = {
     }),
   deleteChannel: (id: string) =>
     req<{ ok: boolean }>(`/api/channels/${id}`, { method: "DELETE" }),
-  probeChannel: (type: "discord" | "telegram", token: string) =>
+  probeChannel: (
+    type: MultiChannelType,
+    creds: { token?: string; clientId?: string; clientSecret?: string },
+  ) =>
     req<{ ok: boolean; detail: string; latencyMs: number }>("/api/channels/probe", {
       method: "POST",
-      body: JSON.stringify({ type, token }),
+      body: JSON.stringify({ type, ...creds }),
     }),
   testChannel: (id: string) =>
     req<{ ok: boolean; detail?: string; latencyMs: number }>(

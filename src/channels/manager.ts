@@ -1,10 +1,13 @@
 import type { SettingsStore } from "../settings/store.js";
+import { channelRequired } from "../settings/store.js";
 import type { IngressInput } from "../types.js";
 import type { EventBus } from "../events/bus.js";
 import { DiscordConnection } from "./discord-connection.js";
 import { TelegramConnection, type ChannelConnectionStatus } from "./telegram-connection.js";
+import { DingtalkConnection } from "./dingtalk-connection.js";
+import type { DingtalkAdapter } from "./adapters/dingtalk.js";
 
-type AnyConnection = DiscordConnection | TelegramConnection;
+type AnyConnection = DiscordConnection | TelegramConnection | DingtalkConnection;
 
 /**
  * Manages the live connection of every channel instance: reconciles the
@@ -18,15 +21,17 @@ export class ChannelManager {
     private readonly settings: SettingsStore,
     private readonly accept: (input: IngressInput) => void,
     private readonly events: EventBus,
+    private readonly dingtalkAdapter: DingtalkAdapter,
   ) {}
 
   /** Restart-or-create connections so the running set matches settings. */
   reconcile() {
     const want = new Map<string, string>();
     for (const instance of this.settings.channels) {
-      const cfg = instance.config as { token?: string };
-      if (!instance.enabled || !cfg.token) continue;
-      want.set(instance.id, JSON.stringify([instance.type, cfg.token, cfg]));
+      const cfg = instance.config as Record<string, unknown>;
+      const required = channelRequired(instance.type);
+      if (!instance.enabled || required.some((field) => !cfg[field])) continue;
+      want.set(instance.id, JSON.stringify([instance.type, cfg]));
     }
     // drop removed/disabled/changed connections
     for (const [id, entry] of [...this.connections]) {
@@ -41,7 +46,15 @@ export class ChannelManager {
       const conn: AnyConnection =
         instance.type === "discord"
           ? new DiscordConnection(id, this.settings, this.accept, this.events)
-          : new TelegramConnection(id, this.settings, this.accept, this.events);
+          : instance.type === "telegram"
+            ? new TelegramConnection(id, this.settings, this.accept, this.events)
+            : new DingtalkConnection(
+                id,
+                this.settings,
+                this.dingtalkAdapter,
+                this.accept,
+                this.events,
+              );
       this.connections.set(id, { key, conn });
       conn.start();
     }

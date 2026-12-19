@@ -37,6 +37,7 @@ export const sourceLabels: Record<string, string> = {
   webhook: "source.webhook",
   discord: "source.discord",
   telegram: "source.telegram",
+  dingtalk: "source.dingtalk",
   system: "source.system",
 };
 export function time(value: string | null, full = false) {

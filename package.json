@@ -31,7 +31,7 @@
     "start": "node dist/cli.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsx --test test/**/*.test.ts",
-    "test:integrations": "tsx --test test/adapters.test.ts test/feishu-websocket.test.ts test/delivery-concurrency.test.ts test/model-routing.test.ts test/settings.test.ts test/llm-validation.test.ts",
+    "test:integrations": "tsx --test test/adapters.test.ts test/feishu-websocket.test.ts test/dingtalk-stream.test.ts test/delivery-concurrency.test.ts test/model-routing.test.ts test/settings.test.ts test/llm-validation.test.ts",
     "verify:live": "tsx scripts/verify-native-live.ts",
     "verify:catalog": "tsx scripts/verify-catalog-live.ts",
     "test:pizza": "tsx --test test/pizza-runtime.test.ts test/model-routing.test.ts",
@@ -42,6 +42,7 @@
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.76.0",
     "@tomsun28/pizza": "0.6.3",
+    "dingtalk-stream": "^2.1.5",
     "discord.js": "^14.28.1",
     "https-proxy-agent": "^9.1.0",
     "undici": "^8.14.1",

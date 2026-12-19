@@ -112,14 +112,33 @@ export const AdaptersSchema = z.object({
   telegram: TelegramSchema.prefault({}),
 });
 
+export const CHANNEL_TYPES = ["discord", "telegram", "dingtalk"] as const;
+export type ChannelType = (typeof CHANNEL_TYPES)[number];
 /**
- * One channel instance — multi-instance bots (discord/telegram today).
- * `config` mirrors the per-type singleton shape (token + allowlists) so the
- * adapters stay type-driven.
+ * Per-type channel credentials: `required` gates connection reconcile (an
+ * instance without every required field stays idle); `secrets` are stripped
+ * from snapshots and kept when a re-save submits them empty.
+ */
+const channelCredentials: Record<
+  ChannelType,
+  { secrets: string[]; required: string[] }
+> = {
+  discord: { secrets: ["token"], required: ["token"] },
+  telegram: { secrets: ["token"], required: ["token"] },
+  dingtalk: { secrets: ["clientSecret"], required: ["clientId", "clientSecret"] },
+};
+export const channelSecrets = (type: string): string[] =>
+  channelCredentials[type as ChannelType]?.secrets ?? ["token"];
+export const channelRequired = (type: string): string[] =>
+  channelCredentials[type as ChannelType]?.required ?? ["token"];
+/**
+ * One channel instance — multi-instance bots (discord/telegram/dingtalk).
+ * `config` mirrors the per-type singleton shape (credentials + allowlists)
+ * so the adapters stay type-driven.
  */
 export const ChannelInstanceSchema = z.object({
   id: z.string().min(1).max(80),
-  type: z.enum(["discord", "telegram"]),
+  type: z.enum(CHANNEL_TYPES),
   name: z.string().trim().min(1).max(60),
   enabled: z.boolean().default(true),
   config: z.record(z.string(), z.unknown()).default({}),
@@ -238,7 +257,7 @@ export class SettingsStore {
 
   saveChannel(input: {
     id?: string;
-    type: "discord" | "telegram";
+    type: ChannelType;
     name: string;
     enabled: boolean;
     config: Record<string, unknown>;
@@ -250,10 +269,12 @@ export class SettingsStore {
     const existing = index >= 0 ? next.channels[index]! : null;
     if (existing && existing.type !== input.type)
       throw new SettingsError("Channel type cannot change");
-    // Keep a stored token when the form submits an empty secret field.
+    // Keep stored secrets when the form submits an empty secret field.
     const config = { ...input.config };
-    if (existing && (config.token === "" || config.token == null))
-      config.token = (existing.config as { token?: string }).token;
+    if (existing)
+      for (const key of channelSecrets(input.type))
+        if (config[key] === "" || config[key] == null)
+          config[key] = (existing.config as Record<string, unknown>)[key];
     const instance: ChannelInstance = {
       id,
       type: input.type,
@@ -303,15 +324,17 @@ export class SettingsStore {
       })),
       routing: this.routing,
       adapters,
-      channels: this.state.channels.map((c) => ({
-        ...structuredClone(c),
-        config: Object.fromEntries(
-          Object.entries(c.config as Record<string, unknown>)
-            .filter(([key]) => key !== "token")
-            .map(([key, value]) => [key, value]),
-        ),
-        tokenConfigured: !!(c.config as { token?: string }).token,
-      })),
+      channels: this.state.channels.map((c) => {
+        const secrets = channelSecrets(c.type);
+        const config = Object.fromEntries(
+          Object.entries(c.config as Record<string, unknown>).filter(
+            ([key]) => !secrets.includes(key),
+          ),
+        ) as Record<string, unknown>;
+        for (const key of secrets)
+          config[`${key}Configured`] = !!(c.config as Record<string, unknown>)[key];
+        return { ...structuredClone(c), config };
+      }),
       owner: this.owner,
       setup: {
         completed: this.setupCompleted,
@@ -581,7 +604,11 @@ export class SettingsStore {
     let result = message;
     const secrets = [
       ...this.state.sessions.map((session) => session.token),
-      ...this.state.channels.map((c) => (c.config as { token?: string }).token ?? ""),
+      ...this.state.channels.flatMap((c) =>
+        channelSecrets(c.type).map(
+          (key) => (c.config as Record<string, unknown>)[key] as string,
+        ),
+      ),
       ...this.state.providers.map((p) => p.apiKey),
       ...Object.entries(secretFields).flatMap(([name, keys]) =>
         keys.map(

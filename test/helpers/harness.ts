@@ -19,12 +19,16 @@ export function deferred() {
   });
   return { promise, resolve };
 }
-export function temporaryApp(wrap?: (factory: FacadeFactory) => FacadeFactory) {
+export function temporaryApp(
+  wrap?: (factory: FacadeFactory) => FacadeFactory,
+  patch?: (config: ReturnType<typeof loadConfig>) => void,
+) {
   const dir = mkdtempSync(join(tmpdir(), "osa-integration-"));
   const config = loadConfig(resolve("config.example.yaml"));
   config.instance.data_root = dir;
   config.console.listen = "127.0.0.1:0";
   config.supervisor.interval_sec = 100;
+  patch?.(config);
   let fixture: FacadeFactory;
   const app = new App(config, {
     legacyLlm: null,

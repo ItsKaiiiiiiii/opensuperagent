@@ -18,18 +18,21 @@ import {
 import { SourceIcon } from "./shared";
 
 type Draft = {
-  type: "discord" | "telegram";
+  type: "discord" | "telegram" | "dingtalk";
   name: string;
   enabled: boolean;
   token: string;
+  clientId: string;
+  clientSecret: string;
   targets: string; // channels/chats allowlist, newline separated
   actors: string;
   answerAll: boolean;
 };
 
-function draftFrom(existing: ChannelInstanceInfo | null, preset?: "discord" | "telegram" | null): Draft {
+function draftFrom(existing: ChannelInstanceInfo | null, preset?: Draft["type"] | null): Draft {
   const cfg = (existing?.config ?? {}) as {
     token?: string;
+    clientId?: string;
     channels?: string[];
     chats?: string[];
     actors?: string[];
@@ -40,6 +43,8 @@ function draftFrom(existing: ChannelInstanceInfo | null, preset?: "discord" | "t
     name: existing?.name ?? "",
     enabled: existing?.enabled ?? true,
     token: "",
+    clientId: cfg.clientId ?? "",
+    clientSecret: "",
     targets: (existing?.type === "discord" ? cfg.channels : cfg.chats)?.join("\n") ?? "",
     actors: cfg.actors?.join("\n") ?? "",
     answerAll: !!cfg.answerAll,
@@ -58,7 +63,7 @@ export function ChannelDialog({
   /** null = creating a new channel */
   existing: ChannelInstanceInfo | null;
   /** When adding from a typed card, preselect + lock the platform. */
-  presetType?: "discord" | "telegram" | null;
+  presetType?: Draft["type"] | null;
   onClose: () => void;
   onSaved: () => void;
   onDeleted: () => void;
@@ -80,10 +85,18 @@ export function ChannelDialog({
   }, [open, existing, presetType]);
 
   const isEdit = !!existing;
+  const isDingtalk = draft.type === "dingtalk";
   const targetLabel =
     draft.type === "discord"
       ? tr("adapter.field.discordChannels")
-      : tr("adapter.field.telegramChats");
+      : draft.type === "telegram"
+        ? tr("adapter.field.telegramChats")
+        : tr("adapter.field.dingtalkChats");
+  /** Whether the draft carries every credential the platform needs. */
+  const credsComplete = () =>
+    isDingtalk
+      ? !!draft.clientId.trim() && !!draft.clientSecret.trim()
+      : !!draft.token.trim();
 
   async function save(e?: FormEvent) {
     e?.preventDefault();
@@ -92,15 +105,23 @@ export function ChannelDialog({
     setError("");
     setNotice("");
     try {
-      const config: Record<string, unknown> = {
-        token: draft.token,
-        actors: draft.actors.split(/[\n,]/).map((v) => v.trim()).filter(Boolean),
-      };
       const targets = draft.targets.split(/[\n,]/).map((v) => v.trim()).filter(Boolean);
+      const actors = draft.actors.split(/[\n,]/).map((v) => v.trim()).filter(Boolean);
+      const config: Record<string, unknown> = isDingtalk
+        ? {
+            clientId: draft.clientId.trim(),
+            clientSecret: draft.clientSecret,
+            chats: targets,
+            actors,
+          }
+        : {
+            token: draft.token,
+            actors,
+          };
       if (draft.type === "discord") {
         config.channels = targets;
         config.answerAll = draft.answerAll;
-      } else {
+      } else if (!isDingtalk) {
         config.chats = targets;
       }
       await api.saveChannel(existing?.id ?? null, {
@@ -123,13 +144,18 @@ export function ChannelDialog({
     setError("");
     setNotice("");
     try {
-      if (isEdit && !draft.token) {
-        // Edit without re-entering the token: test the stored credential.
+      if (isEdit && !credsComplete()) {
+        // Edit without re-entering the secret: test the stored credential.
         const r = await api.testChannel(existing!.id);
         setNotice(`${tr("channels.testOk")} ${r.detail ?? ""} (${r.latencyMs}ms)`);
       } else {
-        if (!draft.token.trim()) throw new Error(tr("channels.tokenRequired"));
-        const r = await api.probeChannel(draft.type, draft.token.trim());
+        if (!credsComplete()) throw new Error(tr("channels.tokenRequired"));
+        const r = await api.probeChannel(
+          draft.type,
+          isDingtalk
+            ? { clientId: draft.clientId.trim(), clientSecret: draft.clientSecret.trim() }
+            : { token: draft.token.trim() },
+        );
         if (!r.ok) throw new Error(r.detail);
         setNotice(`${tr("channels.testOk")} ${r.detail} (${r.latencyMs}ms)`);
       }
@@ -181,6 +207,7 @@ export function ChannelDialog({
               >
                 <option value="discord">Discord</option>
                 <option value="telegram">Telegram</option>
+                <option value="dingtalk">DingTalk (钉钉)</option>
               </select>
             </label>
           )}
@@ -190,33 +217,83 @@ export function ChannelDialog({
               aria-label={tr("channels.field.name")}
               required
               maxLength={60}
-              placeholder={tr(draft.type === "discord" ? "channels.nameDiscord" : "channels.nameTelegram")}
+              placeholder={tr(
+                draft.type === "discord"
+                  ? "channels.nameDiscord"
+                  : draft.type === "telegram"
+                    ? "channels.nameTelegram"
+                    : "channels.nameDingtalk",
+              )}
               value={draft.name}
               onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
             />
           </label>
-          <label>
-            Bot Token
-            {isEdit && (
+          {isDingtalk ? (
+            <>
+              <label>
+                {tr("adapter.field.dingtalkClientId")}
+                {isEdit && (
+                  <small>
+                    {existing!.clientSecretConfigured
+                      ? tr("channels.tokenSaved")
+                      : tr("common.notConfigured")}
+                  </small>
+                )}
+                <input
+                  aria-label="dingtalk client id"
+                  autoComplete="off"
+                  required={!isEdit}
+                  placeholder={tr("adapter.field.dingtalkClientIdPlaceholder")}
+                  value={draft.clientId}
+                  onChange={(e) => setDraft((d) => ({ ...d, clientId: e.target.value }))}
+                />
+                <small>{tr("adapter.field.dingtalkClientIdHelp")}</small>
+              </label>
+              <label>
+                {tr("adapter.field.dingtalkClientSecret")}
+                {isEdit && (
+                  <small>
+                    {existing!.clientSecretConfigured
+                      ? tr("channels.tokenSaved")
+                      : tr("common.notConfigured")}
+                  </small>
+                )}
+                <input
+                  type="password"
+                  aria-label="dingtalk client secret"
+                  autoComplete="new-password"
+                  required={!isEdit}
+                  placeholder={isEdit ? tr("channels.tokenKeep") : tr("channels.tokenPlaceholder")}
+                  value={draft.clientSecret}
+                  onChange={(e) => setDraft((d) => ({ ...d, clientSecret: e.target.value }))}
+                />
+                <small>{tr("adapter.field.dingtalkClientSecretHelp")}</small>
+              </label>
+            </>
+          ) : (
+            <label>
+              Bot Token
+              {isEdit && (
+                <small>
+                  {existing!.tokenConfigured
+                    ? tr("channels.tokenSaved")
+                    : tr("common.notConfigured")}
+                </small>
+              )}
+              <input
+                type="password"
+                aria-label="channel bot token"
+                autoComplete="new-password"
+                required={!isEdit}
+                placeholder={isEdit ? tr("channels.tokenKeep") : tr("channels.tokenPlaceholder")}
+                value={draft.token}
+                onChange={(e) => setDraft((d) => ({ ...d, token: e.target.value }))}
+              />
               <small>
-                {existing!.tokenConfigured
-                  ? tr("channels.tokenSaved")
-                  : tr("common.notConfigured")}
+                {tr(draft.type === "discord" ? "adapter.field.discordTokenHelp" : "adapter.field.telegramTokenHelp")}
               </small>
-            )}
-            <input
-              type="password"
-              aria-label="channel bot token"
-              autoComplete="new-password"
-              required={!isEdit}
-              placeholder={isEdit ? tr("channels.tokenKeep") : tr("channels.tokenPlaceholder")}
-              value={draft.token}
-              onChange={(e) => setDraft((d) => ({ ...d, token: e.target.value }))}
-            />
-            <small>
-              {tr(draft.type === "discord" ? "adapter.field.discordTokenHelp" : "adapter.field.telegramTokenHelp")}
-            </small>
-          </label>
+            </label>
+          )}
           <label>
             {targetLabel}
             <textarea
@@ -290,11 +367,11 @@ export function ChannelDialog({
                 </Button>
               ))}
             <span className="dialog-actions-spacer" />
-            <Button type="button" variant="outline" disabled={testing || busy || (!isEdit && !draft.token.trim())} onClick={() => void test()}>
+            <Button type="button" variant="outline" disabled={testing || busy || (!isEdit && !credsComplete())} onClick={() => void test()}>
               {testing ? <CircleNotchIcon className="spin" size={15} /> : null}
               {tr("channels.test")}
             </Button>
-            <Button type="submit" disabled={busy || !draft.name.trim() || (!isEdit && !draft.token.trim())}>
+            <Button type="submit" disabled={busy || !draft.name.trim() || (!isEdit && !credsComplete())}>
               {busy ? <CircleNotchIcon className="spin" size={15} /> : <FloppyDiskIcon size={15} />}
               {tr("workers.save")}
             </Button>

@@ -429,4 +429,77 @@ describe("runtime model configuration", () => {
       await h.close();
     }
   });
+  it("keeps dingtalk secrets on blank re-save, redacts snapshots and keeps discord/telegram snapshots stable", async () => {
+    const h = temporaryApp();
+    await h.api.start();
+    const request = (path: string, body: unknown, method = "PUT") =>
+      fetch(h.api.url + path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    try {
+      const created = await request(
+        "/api/channels",
+        {
+          type: "dingtalk",
+          name: "Team bot",
+          enabled: true,
+          config: {
+            clientId: "dingapp123",
+            clientSecret: "ding-secret-value",
+            chats: ["cidGROUP01"],
+            actors: [],
+          },
+        },
+        "POST",
+      );
+      assert.equal(created.status, 200);
+      const instance = (await created.json()) as {
+        id: string;
+        config: Record<string, unknown>;
+      };
+      // clientSecret never leaves the server; clientId does.
+      assert.equal(JSON.stringify(instance).includes("ding-secret-value"), false);
+      assert.equal(instance.config.clientId, "dingapp123");
+      assert.equal(instance.config.clientSecretConfigured, true);
+
+      // Blank secret on re-save keeps the stored one.
+      const resaved = await request(`/api/channels/${instance.id}`, {
+        type: "dingtalk",
+        name: "Team bot",
+        enabled: true,
+        config: { clientId: "dingapp123", clientSecret: "", chats: [], actors: [] },
+      });
+      assert.equal(resaved.status, 200);
+      const stored = h.app.settings.channel(instance.id);
+      assert.equal(
+        (stored!.config as { clientSecret?: string }).clientSecret,
+        "ding-secret-value",
+      );
+
+      // Discord/telegram snapshot shape is unchanged by the generalization.
+      await request(
+        "/api/channels",
+        {
+          type: "telegram",
+          name: "Ops",
+          enabled: true,
+          config: { token: "tg-secret-value", chats: [], actors: [] },
+        },
+        "POST",
+      );
+      const settings = await fetch(h.api.url + "/api/settings");
+      const text = await settings.text();
+      assert.ok(!text.includes("ding-secret-value"));
+      assert.ok(!text.includes("tg-secret-value"));
+      assert.ok(text.includes('"tokenConfigured":true'));
+
+      // Error text from secrets is scrubbed via the channel credential table.
+      const redacted = h.app.settings.redact("failed with ding-secret-value inside");
+      assert.equal(redacted.includes("ding-secret-value"), false);
+    } finally {
+      await h.close();
+    }
+  });
 });

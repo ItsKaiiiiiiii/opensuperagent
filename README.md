@@ -4,7 +4,7 @@
 
 [English](README.en.md) | [简体中文](README.md)
 
-团队成员在飞书、Discord、Telegram、GitHub 等渠道里随时给智能体派活，它 7×24 小时在线承接、拆解执行、持续汇报进展。你提出需求、补充方向，在需要时查看进展、验收结果。设计受 DeepSeek Harness 团队[《Super-agent 设计探索》](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg)启发。
+团队成员在飞书、钉钉、Discord、Telegram、GitHub 等渠道里随时给智能体派活，它 7×24 小时在线承接、拆解执行、持续汇报进展。你提出需求、补充方向，在需要时查看进展、验收结果。设计受 DeepSeek Harness 团队[《Super-agent 设计探索》](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg)启发。
 
 项目还在早期，欢迎一起探索和改进。
 

@@ -44,6 +44,8 @@ export class ConsoleView {
     const configurable = ["github", "feishu", "webhook", "discord", "telegram"];
     const isConfigurable = (id: string): id is keyof typeof this.app.settings.adapters =>
       configurable.includes(id);
+    const multi = (id: string) =>
+      id === "discord" || id === "telegram" || id === "dingtalk";
     const sources = [
       ...new Set([
         "console",
@@ -52,6 +54,7 @@ export class ConsoleView {
         "webhook",
         "discord",
         "telegram",
+        "dingtalk",
         ...config.sources.map((s) => s.source),
         ...sourceCounts.map((s) => s.source),
       ]),
@@ -61,14 +64,14 @@ export class ConsoleView {
         id,
         configured:
           id === "console" ||
-          (id === "discord" || id === "telegram"
+          (multi(id)
             ? this.app.settings.channels.some((c) => c.type === id && c.enabled)
             : isConfigurable(id)
               ? this.app.settings.adapters[id].enabled
               : config.sources.some((s) => s.source === id)),
         // A source allowlist does not mean a transport adapter is connected.
         transport:
-          (id === "discord" || id === "telegram") &&
+          multi(id) &&
           this.app.settings.channels.some((c) => c.type === id && c.enabled)
             ? (Object.values(this.app.channelManager.status()).some(
                 (st) => st.type === id && st.state === "connected",
@@ -89,7 +92,7 @@ export class ConsoleView {
                 (isConfigurable(id) && this.app.settings.adapters[id].enabled)
               ? "available"
               : "disabled",
-        implemented: ["console", ...configurable].includes(id),
+        implemented: ["console", "dingtalk", ...configurable].includes(id),
         ...(id === "github" ? { receiveMode: github.receiveMode } : {}),
         ...(id === "github" && polling ? { poll } : {}),
         ...(id === "feishu"

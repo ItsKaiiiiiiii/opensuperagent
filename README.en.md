@@ -4,7 +4,7 @@
 
 [English](README.en.md) | [简体中文](README.md)
 
-Teammates hand work to agents anytime through Feishu, Discord, Telegram, or GitHub; the agents stay online 24/7 — accepting, executing, and reporting progress continuously. You set the goal, steer along the way, and review results when it suits you. Inspired by the DeepSeek Harness team's [Super-agent Design Exploration](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg).
+Teammates hand work to agents anytime through Feishu, DingTalk, Discord, Telegram, or GitHub; the agents stay online 24/7 — accepting, executing, and reporting progress continuously. You set the goal, steer along the way, and review results when it suits you. Inspired by the DeepSeek Harness team's [Super-agent Design Exploration](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg).
 
 The project is still in its early stages. Join in to explore and improve it.
 

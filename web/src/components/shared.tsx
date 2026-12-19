@@ -13,6 +13,7 @@ import {
   PaperPlaneTiltIcon,
   WebhooksLogoIcon,
   PlugsIcon,
+  ChatsCircleIcon,
 } from "@phosphor-icons/react";
 import type { JournalEvent, TaskStatus } from "../api";
 import { Button } from "./ui/button";
@@ -38,7 +39,9 @@ export function SourceIcon({
               ? DiscordLogoIcon
               : source === "telegram"
                 ? TelegramLogoIcon
-                : PlugsIcon;
+                : source === "dingtalk"
+                  ? ChatsCircleIcon
+                  : PlugsIcon;
   return <Icon size={size} />;
 }
 export function Status({ status }: { status: TaskStatus }) {

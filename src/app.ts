@@ -142,6 +142,7 @@ export class App {
     this.delivery.register(this.adapters.webhook);
     this.delivery.register(this.adapters.discord);
     this.delivery.register(this.adapters.telegram);
+    this.delivery.register(this.adapters.dingtalk);
     this.console = new ConsoleChannelIngress(this.ingress);
     this.workspaces = new WorkspaceManager(this.paths);
     this.runner = new CommandRunner(
@@ -255,6 +256,7 @@ export class App {
         });
       },
       this.events,
+      this.adapters.dingtalk,
     );
   }
 

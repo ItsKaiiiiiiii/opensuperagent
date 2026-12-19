@@ -10,7 +10,7 @@ import type { App } from "../app.js";
 import { parseListen } from "../config.js";
 import { newId } from "../ids.js";
 import { HttpError, readBody, parseBody } from "../channels/http.js";
-import { SettingsError } from "../settings/store.js";
+import { CHANNEL_TYPES, SettingsError } from "../settings/store.js";
 import { LlmClient } from "../llm/client.js";
 import { z, ZodError } from "zod";
 import { ConsoleView } from "./console-view.js";
@@ -372,7 +372,7 @@ export class ApiServer {
         const id = path.split("/")[3]!;
         const body = z
           .object({
-            type: z.enum(["discord", "telegram"]),
+            type: z.enum(CHANNEL_TYPES),
             name: z.string().trim().min(1).max(60),
             enabled: z.boolean().default(true),
             config: z.record(z.string(), z.unknown()).default({}),
@@ -390,7 +390,7 @@ export class ApiServer {
       if (req.method === "POST" && path === "/api/channels") {
         const body = z
           .object({
-            type: z.enum(["discord", "telegram"]),
+            type: z.enum(CHANNEL_TYPES),
             name: z.string().trim().min(1).max(60),
             enabled: z.boolean().default(true),
             config: z.record(z.string(), z.unknown()).default({}),
@@ -403,7 +403,7 @@ export class ApiServer {
           kind: "settings",
           summary: `Channel ${instance.name} (${instance.type}) created`,
         });
-        return json(res, 200, instance);
+        return json(res, 200, this.app.settings.snapshot().channels.find((c) => c.id === instance.id));
       }
       if (req.method === "DELETE" && /^\/api\/channels\/[a-zA-Z0-9_-]+$/.test(path)) {
         const id = path.split("/")[3]!;
@@ -458,15 +458,47 @@ export class ApiServer {
       if (req.method === "POST" && path === "/api/channels/probe") {
         const body = z
           .object({
-            type: z.enum(["discord", "telegram"]),
-            token: z.string().max(4096).min(1),
+            type: z.enum(CHANNEL_TYPES),
+            token: z.string().max(4096).default(""),
+            clientId: z.string().max(4096).default(""),
+            clientSecret: z.string().max(4096).default(""),
           })
           .parse(await readJson(req));
         // Non-ASCII tokens crash the HTTP layer with a cryptic ByteString
         // error — reject them with something actionable instead.
-        if (!/^[\x20-\x7e]+$/.test(body.token))
-          throw new HttpError(400, "Token must be plain ASCII (no CJK or emoji characters)");
+        const secret = body.type === "dingtalk" ? body.clientSecret : body.token;
+        if (!secret || !/^[\x20-\x7e]+$/.test(secret))
+          throw new HttpError(400, "Credentials must be plain ASCII (no CJK or emoji characters)");
         const started = Date.now();
+        if (body.type === "dingtalk") {
+          // Only the credential check matters — the token itself is never
+          // returned to the browser.
+          const { channelFetch } = await import("../channels/proxy.js");
+          const response = await channelFetch(
+            "https://api.dingtalk.com/v1.0/oauth2/accessToken",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                appKey: body.clientId,
+                appSecret: body.clientSecret,
+              }),
+              signal: AbortSignal.timeout(10_000),
+            },
+          );
+          const data = (await response.json()) as {
+            accessToken?: string;
+            message?: string;
+          };
+          const ok = !!data.accessToken;
+          return json(res, 200, {
+            ok,
+            detail: ok
+              ? `robot ${body.clientId}`
+              : data.message || `HTTP ${response.status}`,
+            latencyMs: Date.now() - started,
+          });
+        }
         const url =
           body.type === "discord"
             ? "https://discord.com/api/v10/users/@me"
