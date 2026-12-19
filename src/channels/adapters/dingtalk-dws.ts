@@ -205,16 +205,49 @@ export class DingtalkDwsAdapter implements DeliveryChannel {
       } catch {
         /* fall through to the error below */
       }
-      const messageId =
-        data?.messageId ?? data?.openMessageId ?? data?.message_id;
-      if (!messageId)
+      const openTaskId =
+        data?.sendReceipt?.openTaskId ?? data?.result?.result?.openTaskId;
+      if (data?.ok !== true || !openTaskId)
         throw new HttpError(
           502,
           `dws send failed: ${(stderr || stdout || "no output").slice(0, 200)}`,
         );
-      externalMessageId = String(messageId);
+      // The send is task-based: the real message id arrives via the status
+      // query. It must be the id inbound events carry, or the echo guard
+      // (hasExternalMessageId) cannot match our own replies.
+      externalMessageId = await this.resolveMessageId(dws, openTaskId, index);
     }
     return { externalMessageId };
+  }
+
+  /** Resolve an openTaskId to the delivered openMessageId (bounded retries:
+   *  the async send may still be in flight right after the send returns). */
+  private async resolveMessageId(
+    dws: string,
+    openTaskId: string,
+    attemptIndex: number,
+  ): Promise<string> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 1000));
+      const { stdout } = await this.exec(dws, [
+        "chat",
+        "+messages-query-send-status",
+        "--open-task-id",
+        openTaskId,
+        "--format",
+        "json",
+      ]);
+      try {
+        const data = JSON.parse(stdout);
+        const messageId = data?.messageRef?.openMessageId;
+        if (messageId) return String(messageId);
+      } catch {
+        /* retry */
+      }
+    }
+    // Delivery succeeded but the id stayed pending; degrade to the task id
+    // so the delivery is still marked sent (echo matching is best-effort).
+    return `${openTaskId}#t${attemptIndex}`;
   }
 
   async testCredentials(instanceId?: string) {

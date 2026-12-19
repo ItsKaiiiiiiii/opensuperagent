@@ -194,11 +194,27 @@ it("runs the dws listener lifecycle: ready, NDJSON ingress, allowlists, dedupe, 
 it("maps reply targets onto dws sends: routing, idempotency keys, chunking and failures", async () => {
   const h = temporaryApp();
   const calls: { file: string; args: string[] }[] = [];
+  let sendCount = 0;
   const exec: DwsExec = async (file, args) => {
     calls.push({ file, args });
-    if (args[1] === "+messages-send" && args.includes("--text")) {
-      const index = calls.filter((c) => c.args[1] === "+messages-send").length;
-      return { stdout: JSON.stringify({ messageId: `out-${index}` }), stderr: "" };
+    if (args[1] === "+messages-send") {
+      sendCount++;
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          sendReceipt: { openTaskId: `task-${sendCount}` },
+        }),
+        stderr: "",
+      };
+    }
+    if (args[1] === "+messages-query-send-status") {
+      const task = args[args.indexOf("--open-task-id") + 1];
+      return {
+        stdout: JSON.stringify({
+          messageRef: { openMessageId: `msg-${task}` },
+        }),
+        stderr: "",
+      };
     }
     if (args[0] === "event" && args[1] === "status")
       return {
@@ -235,9 +251,10 @@ it("maps reply targets onto dws sends: routing, idempotency keys, chunking and f
         updatedAt: "",
       }) as Delivery;
 
-    // Group reply → --group <cid>, as the logged-in user, --yes pre-authorized.
+    // Group reply → --group <cid>, as the logged-in user, --yes pre-authorized;
+    // the external id is the openMessageId resolved from the task status.
     const group = await local.send(delivery("d0", "dingtalk-dws:group:cidGROUP01", "构建已通过"));
-    assert.equal(group.externalMessageId, "out-1");
+    assert.equal(group.externalMessageId, "msg-task-1");
     assert.equal(calls[0]!.file, "/opt/dws");
     assert.deepEqual(
       calls[0]!.args.slice(0, 6),
@@ -248,18 +265,20 @@ it("maps reply targets onto dws sends: routing, idempotency keys, chunking and f
 
     // DM reply → --open-dingtalk-id <sender open id>.
     await local.send(delivery("d1", "dingtalk-dws:p2p:staffP2P", "收到"));
-    assert.deepEqual(
-      calls[1]!.args.slice(4, 6),
-      ["--open-dingtalk-id", "staffP2P"],
-    );
+    const sends = () => calls.filter((c) => c.args[1] === "+messages-send");
+    assert.deepEqual(sends()[1]!.args.slice(4, 6), ["--open-dingtalk-id", "staffP2P"]);
 
-    // Long replies chunk at 3000 with per-chunk idempotency keys.
+    // Long replies chunk at 3000 with per-chunk idempotency keys, each
+    // followed by a status query resolving the real message id.
     await local.send(delivery("d2", "dingtalk-dws:group:cidGROUP01", "x".repeat(7000)));
-    const sendCalls = calls.filter((c) => c.args[1] === "+messages-send");
-    assert.equal(sendCalls.length, 5); // 1 + 1 + 3 chunks
+    assert.equal(sends().length, 5); // 1 + 1 + 3 chunks
     assert.deepEqual(
-      sendCalls.slice(2).map((c) => c.args[c.args.indexOf("--idempotency-key") + 1]),
+      sends().slice(2).map((c) => c.args[c.args.indexOf("--idempotency-key") + 1]),
       ["d2#0", "d2#1", "d2#2"],
+    );
+    assert.equal(
+      calls.filter((c) => c.args[1] === "+messages-query-send-status").length,
+      5,
     );
 
     // Targets outside the allowlist are rejected before any dws call.
@@ -271,7 +290,7 @@ it("maps reply targets onto dws sends: routing, idempotency keys, chunking and f
       () => local.send(delivery("d4", "telegram:123", "nope")),
       /Invalid dingtalk-dws target/,
     );
-    assert.equal(calls.filter((c) => c.args[1] === "+messages-send").length, 5);
+    assert.equal(sends().length, 5);
 
     // Credential probe: dws event status via the same exec seam.
     const probe = await local.testCredentials(saved.id);
