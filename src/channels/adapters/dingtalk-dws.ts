@@ -103,7 +103,7 @@ export class DingtalkDwsAdapter implements DeliveryChannel {
     if (typeof content !== "string") return { ignored: "Not a text message" };
     if (this.store.deliveries.hasExternalMessageId(messageId))
       return { ignored: "Outbound echo" };
-    const isGroup = this.isGroupConversation(config);
+    const isGroup = this.isGroupConversation(config, event);
     const conversationKey = isGroup ? conversationId : senderId;
     if (
       (config.chats?.length ?? 0) > 0 &&
@@ -136,14 +136,20 @@ export class DingtalkDwsAdapter implements DeliveryChannel {
   }
 
   /**
-   * The flattened IM events carry no conversation-type field; infer from the
-   * subscription kind until live capture proves otherwise (config override
-   * wins): direct-oriented kinds reply to the sender, group kinds to the
-   * conversation.
+   * Live capture confirmed the event `type` carries the conversation class:
+   * `user_im_message_receive_o2o_all` for direct chats, `_at`/`_group_all`
+   * for groups. The config override wins, the listen kind is the fallback
+   * when type is absent. Direct events reply to the sender, group events to
+   * the conversation.
    */
-  private isGroupConversation(config: DingtalkDwsConfig): boolean {
+  private isGroupConversation(
+    config: DingtalkDwsConfig,
+    event: Record<string, any>,
+  ): boolean {
     if (config.conversationMode === "group") return true;
     if (config.conversationMode === "direct") return false;
+    const type = String(event.type ?? "");
+    if (type) return !type.includes("o2o");
     const kind = config.listen?.kind ?? "at-me";
     return kind === "all-group" || kind === "group";
   }

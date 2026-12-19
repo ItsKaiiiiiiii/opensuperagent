@@ -55,9 +55,10 @@ function stubProcess() {
 
 const CONFIG = {
   listen: { kind: "all-group" as const },
-  // With kind all-group every conversation routes by conversation id, so the
-  // DM conversation id must be allowlisted too.
-  chats: ["cidGROUP01", "cidDM01"],
+  // Live capture proved the event `type` (o2o vs group/at) drives routing,
+  // so DMs key by sender id and groups by conversation id regardless of the
+  // subscription kind.
+  chats: ["cidGROUP01", "staffP2P"],
   actors: [],
 };
 
@@ -134,13 +135,13 @@ it("runs the dws listener lifecycle: ready, NDJSON ingress, allowlists, dedupe, 
     assert.equal(trigger.threadId, "dingtalk-dws:group:cidGROUP01");
     assert.equal(trigger.actorId, "staffSender");
 
-    // Direct event with the same config: kind all-group infers p2p? No —
-    // all-group treats every conversation as a group target.
+    // Direct events route by the o2o marker in `type`, even under a
+    // group-oriented subscription kind.
     first.emitStdout(JSON.stringify(directEvent("e2")));
     await eventually(() => connection.snapshot().receivedEvents === 2);
     assert.equal(
       h.app.store.triggers.findByExternal("dingtalk-dws", "dt:e2")!.threadId,
-      "dingtalk-dws:group:cidDM01",
+      "dingtalk-dws:p2p:staffP2P",
     );
 
     // Allowlist violation: counted ignored, no trigger.

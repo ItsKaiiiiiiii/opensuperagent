@@ -265,7 +265,7 @@ export function ChannelDialog({
                     }))
                   }
                 >
-                  <option value="at-me">@我 + 单聊</option>
+                  <option value="at-me">@我（群内）</option>
                   <option value="sender">指定人（单聊）</option>
                   <option value="group">指定群</option>
                   <option value="all-direct">全部单聊</option>

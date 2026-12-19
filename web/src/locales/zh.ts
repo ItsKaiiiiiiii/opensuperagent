@@ -171,7 +171,7 @@ export const zh: Record<string, string> = {
   "channels.nameDingtalk": "例如：钉钉团队助手",
   "channels.nameDingtalkDws": "例如：钉钉个人助手（dws）",
   "channels.dwsListenKind": "监听范围",
-  "channels.dwsListenKindHelp": "dws 订阅的钉钉消息范围；默认只响应群里 @你 的消息和单聊。",
+  "channels.dwsListenKindHelp": "dws 订阅范围（每实例一种）。注意：@我 不含单聊——想同时收单聊，请新建一个「全部单聊」实例并建议配置白名单。",
   "channels.dwsListenTarget": "监听目标",
   "channels.dwsListenTargetPlaceholder": "群名或同事姓名",
   "channels.dwsListenTargetHelp": "指定人/指定群时填写；名称需能唯一匹配。",

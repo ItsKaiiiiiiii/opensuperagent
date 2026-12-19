@@ -171,7 +171,7 @@ export const en: Record<string, string> = {
   "channels.nameDingtalk": "e.g. DingTalk team assistant",
   "channels.nameDingtalkDws": "e.g. DingTalk personal assistant (dws)",
   "channels.dwsListenKind": "Listen scope",
-  "channels.dwsListenKindHelp": "Which DingTalk messages the dws subscription covers; by default only group @-mentions and direct chats.",
+  "channels.dwsListenKindHelp": "dws subscription scope (one per instance). Note: @me excludes direct chats — create an all-direct instance (with allowlists) to cover DMs too.",
   "channels.dwsListenTarget": "Listen target",
   "channels.dwsListenTargetPlaceholder": "Group or colleague name",
   "channels.dwsListenTargetHelp": "Required for sender/group scopes; names must resolve uniquely.",
