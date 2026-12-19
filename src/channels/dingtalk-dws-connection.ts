@@ -108,6 +108,8 @@ export class DingtalkDwsConnection {
 
   private listenerArgs(config: DingtalkDwsConfig): string[] {
     const kind = config.listen?.kind ?? "at-me";
+    // +listen-im emits flattened NDJSON natively; -f ndjson is the output
+    // format flag (--flatten belongs to the lower-level `event consume`).
     const args = [
       "event",
       "+listen-im",
@@ -115,7 +117,6 @@ export class DingtalkDwsConnection {
       kind,
       "--events",
       "message",
-      "--flatten",
       "-f",
       "ndjson",
     ];

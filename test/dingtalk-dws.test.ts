@@ -122,8 +122,8 @@ it("runs the dws listener lifecycle: ready, NDJSON ingress, allowlists, dedupe, 
     assert.equal(connection.snapshot().state, "connected");
     assert.equal(spawns[0]![3], "all-group");
     assert.deepEqual(
-      spawns[0]!.slice(4, 9),
-      ["--events", "message", "--flatten", "-f", "ndjson"],
+      spawns[0]!.slice(4, 8),
+      ["--events", "message", "-f", "ndjson"],
     );
 
     // Group event: mention stripped, thread keyed by conversation id.
@@ -201,7 +201,7 @@ it("maps reply targets onto dws sends: routing, idempotency keys, chunking and f
     }
     if (args[0] === "event" && args[1] === "status")
       return {
-        stdout: JSON.stringify({ subscriptions: [{ id: "s1" }, { id: "s2" }] }),
+        stdout: JSON.stringify({ bus: { entry: { state: "running" } } }),
         stderr: "",
       };
     return { stdout: "", stderr: "unknown command" };
@@ -274,7 +274,7 @@ it("maps reply targets onto dws sends: routing, idempotency keys, chunking and f
 
     // Credential probe: dws event status via the same exec seam.
     const probe = await local.testCredentials(saved.id);
-    assert.deepEqual(probe, { ok: true, detail: "dws ok · 2 active subscription(s)" });
+    assert.deepEqual(probe, { ok: true, detail: "dws ok · bus running" });
 
     // A crashing dws surfaces the raw failure (DeliveryService marks the
     // delivery unknown and retries once dws is healthy again).

@@ -239,16 +239,11 @@ export class DingtalkDwsAdapter implements DeliveryChannel {
       );
     }
     // Any structured reply means the login state works; surface the bus
-    // summary without echoing raw payload fields.
-    const subscriptions = Array.isArray(data?.subscriptions)
-      ? data.subscriptions.length
-      : null;
+    // state without echoing raw payload fields.
+    const state = data?.bus?.entry?.state;
     return {
       ok: true,
-      detail:
-        subscriptions === null
-          ? "dws responded"
-          : `dws ok · ${subscriptions} active subscription(s)`,
+      detail: typeof state === "string" ? `dws ok · bus ${state}` : "dws responded",
     };
   }
 }
