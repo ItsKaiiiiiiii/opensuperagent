@@ -467,11 +467,22 @@ export class ApiServer {
             clientSecret: z.string().max(4096).default(""),
           })
           .parse(await readJson(req));
-        if (body.type === "dingtalk-dws")
-          throw new HttpError(
-            400,
-            "dingtalk-dws rides the local dws login state — save the channel and use Test instead",
-          );
+        if (body.type === "dingtalk-dws") {
+          // Stateless: is dws installed and logged in on this machine? Works
+          // before the channel is saved.
+          const started = Date.now();
+          try {
+            const result = await this.app.adapters.dingtalkDws.testCredentials();
+            return json(res, 200, { ...result, latencyMs: Date.now() - started });
+          } catch (error) {
+            return json(res, 200, {
+              ok: false,
+              detail:
+                error instanceof Error ? error.message.slice(0, 200) : String(error),
+              latencyMs: Date.now() - started,
+            });
+          }
+        }
         // Non-ASCII tokens crash the HTTP layer with a cryptic ByteString
         // error — reject them with something actionable instead.
         const secret = body.type === "dingtalk" ? body.clientSecret : body.token;
