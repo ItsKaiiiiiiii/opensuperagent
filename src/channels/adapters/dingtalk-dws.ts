@@ -23,6 +23,10 @@ export interface DingtalkDwsConfig {
   /** Force how replies are routed when the event carries no conversation
    *  type: group → conversation id, direct → sender open id. */
   conversationMode?: "group" | "direct";
+  /** The logged-in user's own open id — their outgoing messages (typed in
+   *  DingTalk or sent by this channel) are always ignored. Auto-learned
+   *  from the first caught outbound echo when left empty. */
+  selfOpenDingtalkId?: string;
   /** Conversation (group cid / DM sender open id) allowlist; empty = all. */
   chats?: string[];
   /** sender_open_dingtalk_id allowlist; empty = everyone. */
@@ -52,6 +56,9 @@ export function resolveDwsPath(config: DingtalkDwsConfig): string {
  */
 export class DingtalkDwsAdapter implements DeliveryChannel {
   readonly name = "dingtalk-dws";
+
+  /** Self open id learned from a caught outbound echo (config wins). */
+  private learnedSelfId: string | null = null;
 
   constructor(
     private readonly settings: SettingsStore,
@@ -101,8 +108,16 @@ export class DingtalkDwsAdapter implements DeliveryChannel {
     if (!eventId || !conversationId || !senderId || !messageId)
       throw new HttpError(400, "Incomplete DingTalk dws event");
     if (typeof content !== "string") return { ignored: "Not a text message" };
-    if (this.store.deliveries.hasExternalMessageId(messageId))
+    // Everything the logged-in user sends comes back as an event (both
+    // DingTalk-typed and CLI-sent messages); without this filter an empty
+    // actors allowlist would turn their own words into agent requests.
+    const selfId = config.selfOpenDingtalkId || this.learnedSelfId;
+    if (selfId && senderId === selfId) return { ignored: "Self message" };
+    if (this.store.deliveries.hasExternalMessageId(messageId)) {
+      // The echo of a reply we sent — and proof of who "self" is.
+      if (!config.selfOpenDingtalkId) this.learnedSelfId = senderId;
       return { ignored: "Outbound echo" };
+    }
     const isGroup = this.isGroupConversation(config, event);
     const conversationKey = isGroup ? conversationId : senderId;
     if (
@@ -257,9 +272,9 @@ export class DingtalkDwsAdapter implements DeliveryChannel {
           (c) => c.type === "dingtalk-dws" && c.enabled,
         ) ??
         this.settings.channels.find((c) => c.type === "dingtalk-dws");
-    if (!instance)
-      throw new HttpError(404, "No dingtalk-dws channel configured");
-    const config = instance.config as DingtalkDwsConfig;
+    // The check is stateless (is dws installed and logged in?) — probing a
+    // not-yet-saved channel is fine with the default config.
+    const config = (instance?.config ?? {}) as DingtalkDwsConfig;
     let data: any = null;
     try {
       const { stdout } = await this.exec(resolveDwsPath(config), [

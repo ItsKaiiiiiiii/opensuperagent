@@ -171,6 +171,47 @@ it("runs the dws listener lifecycle: ready, NDJSON ingress, allowlists, dedupe, 
       2,
     );
 
+    // Outbound echo suppression via external message ids — and the echo
+    // teaches the adapter who "self" is.
+    const inserted = h.app.store.deliveries.insert({
+      channel: "dingtalk-dws",
+      target: "dingtalk-dws:group:cidGROUP01",
+      content: "earlier reply",
+      idempotencyKey: "k1",
+    });
+    h.app.store.deliveries.markSent(inserted.id, "out-1");
+    assert.deepEqual(
+      h.app.adapters.dingtalkDws.receiveDwsEvent(CONFIG, {
+        ...groupEvent("ev-echo"),
+        message_id: "out-1",
+        sender_open_dingtalk_id: "staffSelf",
+      }),
+      { ignored: "Outbound echo" },
+    );
+    // Once learned, anything self sends is ignored even with a fresh id —
+    // hand-typed messages must never trigger the agent.
+    assert.deepEqual(
+      h.app.adapters.dingtalkDws.receiveDwsEvent(CONFIG, {
+        ...groupEvent("ev-typed"),
+        sender_open_dingtalk_id: "staffSelf",
+      }),
+      { ignored: "Self message" },
+    );
+    // The configured id filters the same way without any learning step.
+    assert.deepEqual(
+      h.app.adapters.dingtalkDws.receiveDwsEvent(
+        { ...CONFIG, selfOpenDingtalkId: "staffConfigured" },
+        { ...directEvent("ev-typed2"), sender_open_dingtalk_id: "staffConfigured" },
+      ),
+      { ignored: "Self message" },
+    );
+    // Everyone else is unaffected.
+    const other = h.app.adapters.dingtalkDws.receiveDwsEvent(
+      CONFIG,
+      groupEvent("ev-fresh"),
+    );
+    assert.ok(!("ignored" in other));
+
     // Process exit schedules a restart; the new process re-reports ready.
     first.exit(1);
     await eventually(() => spawns.length === 2);

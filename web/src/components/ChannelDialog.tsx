@@ -26,6 +26,7 @@ type Draft = {
   clientSecret: string;
   listenKind: "at-me" | "sender" | "group" | "all-direct" | "all-group";
   listenTarget: string;
+  selfId: string;
   targets: string; // channels/chats allowlist, newline separated
   actors: string;
   answerAll: boolean;
@@ -40,6 +41,7 @@ function draftFrom(existing: ChannelInstanceInfo | null, preset?: Draft["type"] 
     actors?: string[];
     answerAll?: boolean;
     listen?: { kind?: Draft["listenKind"]; target?: string };
+    selfOpenDingtalkId?: string;
   };
   return {
     type: existing?.type ?? preset ?? "discord",
@@ -50,6 +52,7 @@ function draftFrom(existing: ChannelInstanceInfo | null, preset?: Draft["type"] 
     clientSecret: "",
     listenKind: cfg.listen?.kind ?? "at-me",
     listenTarget: cfg.listen?.target ?? "",
+    selfId: cfg.selfOpenDingtalkId ?? "",
     targets: (existing?.type === "discord" ? cfg.channels : cfg.chats)?.join("\n") ?? "",
     actors: cfg.actors?.join("\n") ?? "",
     answerAll: !!cfg.answerAll,
@@ -130,6 +133,9 @@ export function ChannelDialog({
                   ? { target: draft.listenTarget.trim() }
                   : {}),
               },
+              ...(draft.selfId.trim()
+                ? { selfOpenDingtalkId: draft.selfId.trim() }
+                : {}),
               chats: targets,
               actors,
             }
@@ -288,6 +294,19 @@ export function ChannelDialog({
                   <small>{tr("channels.dwsListenTargetHelp")}</small>
                 </label>
               )}
+              <label>
+                {tr("channels.dwsSelfId")}
+                <input
+                  aria-label={tr("channels.dwsSelfId")}
+                  maxLength={200}
+                  placeholder={tr("channels.dwsSelfIdPlaceholder")}
+                  value={draft.selfId}
+                  onChange={(e) =>
+                    setDraft((d) => ({ ...d, selfId: e.target.value }))
+                  }
+                />
+                <small>{tr("channels.dwsSelfIdHelp")}</small>
+              </label>
               <p className="save-notice">{tr("channels.dwsNoCredsHint")}</p>
             </>
           ) : isDingtalk ? (
@@ -429,7 +448,7 @@ export function ChannelDialog({
                 </Button>
               ))}
             <span className="dialog-actions-spacer" />
-            <Button type="button" variant="outline" disabled={testing || busy || (isDws && !isEdit) || (!isEdit && !credsComplete())} onClick={() => void test()}>
+            <Button type="button" variant="outline" disabled={testing || busy || (!isEdit && !credsComplete())} onClick={() => void test()}>
               {testing ? <CircleNotchIcon className="spin" size={15} /> : null}
               {tr("channels.test")}
             </Button>
