@@ -44,7 +44,7 @@ export interface JournalEvent {
   createdAt: string;
 }
 /** Channel platforms managed as multi-instance bots. */
-export type MultiChannelType = "discord" | "telegram" | "dingtalk";
+export type MultiChannelType = "discord" | "telegram" | "dingtalk" | "dingtalk-dws";
 export type ChannelInstanceInfo = {
   id: string;
   type: MultiChannelType;

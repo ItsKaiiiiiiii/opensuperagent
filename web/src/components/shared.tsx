@@ -41,7 +41,9 @@ export function SourceIcon({
                 ? TelegramLogoIcon
                 : source === "dingtalk"
                   ? ChatsCircleIcon
-                  : PlugsIcon;
+                  : source === "dingtalk-dws"
+                    ? ChatsCircleIcon
+                    : PlugsIcon;
   return <Icon size={size} />;
 }
 export function Status({ status }: { status: TaskStatus }) {

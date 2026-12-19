@@ -6,7 +6,7 @@ import { AdapterConfigDialog, type AdapterId } from "../components/AdapterSettin
 import type { ChannelInstanceInfo, ChannelLiveStatus, MultiChannelType } from "../api";
 
 /** Channel platforms managed as multi-instance bots. */
-const MULTI: MultiChannelType[] = ["discord", "telegram", "dingtalk"];
+const MULTI: MultiChannelType[] = ["discord", "telegram", "dingtalk", "dingtalk-dws"];
 import type { Selection } from "../components/Details";
 import {
   PlusIcon,
@@ -141,7 +141,9 @@ export function ConnectionsPage({
                       ? tr("connections.webhookDesc")
                       : s.id === "dingtalk"
                         ? tr("connections.dingtalkDesc")
-                        : tr("connections.otherDesc")}
+                        : s.id === "dingtalk-dws"
+                          ? tr("connections.dingtalkDwsDesc")
+                          : tr("connections.otherDesc")}
             </p>
             {multi ? (
               <div className="card-instances">

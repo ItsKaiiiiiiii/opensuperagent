@@ -427,7 +427,10 @@ export class ApiServer {
         await readJson(req);
         const instance = this.app.settings.channel(id!);
         if (!instance) throw new HttpError(404, "Channel not found");
-        const adapter = this.app.adapters[instance.type];
+        const adapter =
+          instance.type === "dingtalk-dws"
+            ? this.app.adapters.dingtalkDws
+            : this.app.adapters[instance.type];
         const result = await adapter.testCredentials(id);
         return json(res, 200, { ...result, latencyMs: Date.now() - started });
       }
@@ -464,6 +467,11 @@ export class ApiServer {
             clientSecret: z.string().max(4096).default(""),
           })
           .parse(await readJson(req));
+        if (body.type === "dingtalk-dws")
+          throw new HttpError(
+            400,
+            "dingtalk-dws rides the local dws login state — save the channel and use Test instead",
+          );
         // Non-ASCII tokens crash the HTTP layer with a cryptic ByteString
         // error — reject them with something actionable instead.
         const secret = body.type === "dingtalk" ? body.clientSecret : body.token;

@@ -45,7 +45,10 @@ export class ConsoleView {
     const isConfigurable = (id: string): id is keyof typeof this.app.settings.adapters =>
       configurable.includes(id);
     const multi = (id: string) =>
-      id === "discord" || id === "telegram" || id === "dingtalk";
+      id === "discord" ||
+      id === "telegram" ||
+      id === "dingtalk" ||
+      id === "dingtalk-dws";
     const sources = [
       ...new Set([
         "console",
@@ -55,6 +58,7 @@ export class ConsoleView {
         "discord",
         "telegram",
         "dingtalk",
+        "dingtalk-dws",
         ...config.sources.map((s) => s.source),
         ...sourceCounts.map((s) => s.source),
       ]),
@@ -92,7 +96,7 @@ export class ConsoleView {
                 (isConfigurable(id) && this.app.settings.adapters[id].enabled)
               ? "available"
               : "disabled",
-        implemented: ["console", "dingtalk", ...configurable].includes(id),
+        implemented: ["console", "dingtalk", "dingtalk-dws", ...configurable].includes(id),
         ...(id === "github" ? { receiveMode: github.receiveMode } : {}),
         ...(id === "github" && polling ? { poll } : {}),
         ...(id === "feishu"

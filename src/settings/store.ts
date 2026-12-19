@@ -112,12 +112,19 @@ export const AdaptersSchema = z.object({
   telegram: TelegramSchema.prefault({}),
 });
 
-export const CHANNEL_TYPES = ["discord", "telegram", "dingtalk"] as const;
+export const CHANNEL_TYPES = [
+  "discord",
+  "telegram",
+  "dingtalk",
+  "dingtalk-dws",
+] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 /**
  * Per-type channel credentials: `required` gates connection reconcile (an
  * instance without every required field stays idle); `secrets` are stripped
- * from snapshots and kept when a re-save submits them empty.
+ * from snapshots and kept when a re-save submits them empty. The dws-backed
+ * DingTalk channel rides the local dws login state, so it needs no stored
+ * credentials at all.
  */
 const channelCredentials: Record<
   ChannelType,
@@ -126,6 +133,7 @@ const channelCredentials: Record<
   discord: { secrets: ["token"], required: ["token"] },
   telegram: { secrets: ["token"], required: ["token"] },
   dingtalk: { secrets: ["clientSecret"], required: ["clientId", "clientSecret"] },
+  "dingtalk-dws": { secrets: [], required: [] },
 };
 export const channelSecrets = (type: string): string[] =>
   channelCredentials[type as ChannelType]?.secrets ?? ["token"];

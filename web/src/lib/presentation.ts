@@ -38,6 +38,7 @@ export const sourceLabels: Record<string, string> = {
   discord: "source.discord",
   telegram: "source.telegram",
   dingtalk: "source.dingtalk",
+  "dingtalk-dws": "source.dingtalkDws",
   system: "source.system",
 };
 export function time(value: string | null, full = false) {

@@ -5,9 +5,15 @@ import type { EventBus } from "../events/bus.js";
 import { DiscordConnection } from "./discord-connection.js";
 import { TelegramConnection, type ChannelConnectionStatus } from "./telegram-connection.js";
 import { DingtalkConnection } from "./dingtalk-connection.js";
+import { DingtalkDwsConnection } from "./dingtalk-dws-connection.js";
 import type { DingtalkAdapter } from "./adapters/dingtalk.js";
+import type { DingtalkDwsAdapter } from "./adapters/dingtalk-dws.js";
 
-type AnyConnection = DiscordConnection | TelegramConnection | DingtalkConnection;
+type AnyConnection =
+  | DiscordConnection
+  | TelegramConnection
+  | DingtalkConnection
+  | DingtalkDwsConnection;
 
 /**
  * Manages the live connection of every channel instance: reconciles the
@@ -22,6 +28,7 @@ export class ChannelManager {
     private readonly accept: (input: IngressInput) => void,
     private readonly events: EventBus,
     private readonly dingtalkAdapter: DingtalkAdapter,
+    private readonly dingtalkDwsAdapter: DingtalkDwsAdapter,
   ) {}
 
   /** Restart-or-create connections so the running set matches settings. */
@@ -48,13 +55,21 @@ export class ChannelManager {
           ? new DiscordConnection(id, this.settings, this.accept, this.events)
           : instance.type === "telegram"
             ? new TelegramConnection(id, this.settings, this.accept, this.events)
-            : new DingtalkConnection(
-                id,
-                this.settings,
-                this.dingtalkAdapter,
-                this.accept,
-                this.events,
-              );
+            : instance.type === "dingtalk"
+              ? new DingtalkConnection(
+                  id,
+                  this.settings,
+                  this.dingtalkAdapter,
+                  this.accept,
+                  this.events,
+                )
+              : new DingtalkDwsConnection(
+                  id,
+                  this.settings,
+                  this.dingtalkDwsAdapter,
+                  this.accept,
+                  this.events,
+                );
       this.connections.set(id, { key, conn });
       conn.start();
     }

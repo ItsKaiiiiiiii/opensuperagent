@@ -44,6 +44,25 @@ npm ci && npm ci --prefix web
 npm run dev -- serve   # 另一个终端跑 npm run dev:web
 ```
 
+## Fork 专属：dws 版钉钉接入（不上游）
+
+本 fork 额外提供基于本机 dws CLI 的钉钉渠道 `dingtalk-dws`，适合无法创建钉钉自建应用、只能用 dws 操作钉钉的环境：
+
+- **入站**：长驻 `dws event +listen-im` 子进程（默认 `@我 + 单聊`，可按人/按群订阅），消息经 ingress 进入 Router 调度。
+- **出站**：回复通过 `dws chat +messages-send --as user` 以你本人身份发送（带 AI 角标），按 delivery 幂等键防重。
+- **零凭据配置**：复用本机 dws 登录态；控制台「连接」页新建 DingTalk via dws 渠道即可，保存后点「测试」检查 dws 状态。
+- 需在 `config.yaml` 的 `sources:` 加 `- source: dingtalk-dws`。
+- 登录态过期时渠道状态会显示 failed，人工重新 `dws` 登录后在控制台点重连。
+
+另附 `dingtalk-ops` worker（`seed/definitions/dingtalk-ops.json` + `seed/skills/dingtalk-ops`）：让任意渠道的 agent 通过 dws 主动操作钉钉（发通知、建待办、查日程、处理审批）。已有实例导入：
+
+```sh
+opensuperagent def import ./seed/definitions/dingtalk-ops.json
+opensuperagent skill import ./seed/skills/dingtalk-ops
+```
+
+上游的官方 SDK 版钉钉渠道见 [issue #54](https://github.com/thefullgc/opensuperagent/issues/54) 与 `feat/dingtalk-channel` 分支；两者可并存。
+
 ## 许可证
 
 [Apache License 2.0](LICENSE) · Copyright 2026 OpenSuperAgent contributors.

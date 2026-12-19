@@ -6,6 +6,7 @@ import { WebhookAdapter } from "./webhook.js";
 import { DiscordAdapter } from "./discord.js";
 import { TelegramAdapter } from "./telegram.js";
 import { DingtalkAdapter } from "./dingtalk.js";
+import { DingtalkDwsAdapter } from "./dingtalk-dws.js";
 export class Adapters {
   readonly github: GithubAdapter;
   readonly feishu: FeishuAdapter;
@@ -13,6 +14,7 @@ export class Adapters {
   readonly discord: DiscordAdapter;
   readonly telegram: TelegramAdapter;
   readonly dingtalk: DingtalkAdapter;
+  readonly dingtalkDws: DingtalkDwsAdapter;
   constructor(settings: SettingsStore, store: Store) {
     this.github = new GithubAdapter(settings, store);
     this.feishu = new FeishuAdapter(settings, store);
@@ -20,5 +22,6 @@ export class Adapters {
     this.discord = new DiscordAdapter(settings);
     this.telegram = new TelegramAdapter(settings);
     this.dingtalk = new DingtalkAdapter(settings, store);
+    this.dingtalkDws = new DingtalkDwsAdapter(settings, store);
   }
 }

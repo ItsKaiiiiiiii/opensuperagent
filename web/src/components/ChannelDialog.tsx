@@ -18,12 +18,14 @@ import {
 import { SourceIcon } from "./shared";
 
 type Draft = {
-  type: "discord" | "telegram" | "dingtalk";
+  type: "discord" | "telegram" | "dingtalk" | "dingtalk-dws";
   name: string;
   enabled: boolean;
   token: string;
   clientId: string;
   clientSecret: string;
+  listenKind: "at-me" | "sender" | "group" | "all-direct" | "all-group";
+  listenTarget: string;
   targets: string; // channels/chats allowlist, newline separated
   actors: string;
   answerAll: boolean;
@@ -37,6 +39,7 @@ function draftFrom(existing: ChannelInstanceInfo | null, preset?: Draft["type"] 
     chats?: string[];
     actors?: string[];
     answerAll?: boolean;
+    listen?: { kind?: Draft["listenKind"]; target?: string };
   };
   return {
     type: existing?.type ?? preset ?? "discord",
@@ -45,6 +48,8 @@ function draftFrom(existing: ChannelInstanceInfo | null, preset?: Draft["type"] 
     token: "",
     clientId: cfg.clientId ?? "",
     clientSecret: "",
+    listenKind: cfg.listen?.kind ?? "at-me",
+    listenTarget: cfg.listen?.target ?? "",
     targets: (existing?.type === "discord" ? cfg.channels : cfg.chats)?.join("\n") ?? "",
     actors: cfg.actors?.join("\n") ?? "",
     answerAll: !!cfg.answerAll,
@@ -86,6 +91,7 @@ export function ChannelDialog({
 
   const isEdit = !!existing;
   const isDingtalk = draft.type === "dingtalk";
+  const isDws = draft.type === "dingtalk-dws";
   const targetLabel =
     draft.type === "discord"
       ? tr("adapter.field.discordChannels")
@@ -94,9 +100,11 @@ export function ChannelDialog({
         : tr("adapter.field.dingtalkChats");
   /** Whether the draft carries every credential the platform needs. */
   const credsComplete = () =>
-    isDingtalk
-      ? !!draft.clientId.trim() && !!draft.clientSecret.trim()
-      : !!draft.token.trim();
+    isDws
+      ? true
+      : isDingtalk
+        ? !!draft.clientId.trim() && !!draft.clientSecret.trim()
+        : !!draft.token.trim();
 
   async function save(e?: FormEvent) {
     e?.preventDefault();
@@ -114,14 +122,25 @@ export function ChannelDialog({
             chats: targets,
             actors,
           }
-        : {
-            token: draft.token,
-            actors,
-          };
+        : isDws
+          ? {
+              listen: {
+                kind: draft.listenKind,
+                ...(draft.listenTarget.trim()
+                  ? { target: draft.listenTarget.trim() }
+                  : {}),
+              },
+              chats: targets,
+              actors,
+            }
+          : {
+              token: draft.token,
+              actors,
+            };
       if (draft.type === "discord") {
         config.channels = targets;
         config.answerAll = draft.answerAll;
-      } else if (!isDingtalk) {
+      } else if (!isDingtalk && !isDws) {
         config.chats = targets;
       }
       await api.saveChannel(existing?.id ?? null, {
@@ -144,8 +163,9 @@ export function ChannelDialog({
     setError("");
     setNotice("");
     try {
-      if (isEdit && !credsComplete()) {
-        // Edit without re-entering the secret: test the stored credential.
+      if (isEdit && (isDws || !credsComplete())) {
+        // dws has no probeable credentials, and edits without re-entering a
+        // secret test the stored credential either way.
         const r = await api.testChannel(existing!.id);
         setNotice(`${tr("channels.testOk")} ${r.detail ?? ""} (${r.latencyMs}ms)`);
       } else {
@@ -208,6 +228,7 @@ export function ChannelDialog({
                 <option value="discord">Discord</option>
                 <option value="telegram">Telegram</option>
                 <option value="dingtalk">DingTalk (钉钉)</option>
+                <option value="dingtalk-dws">DingTalk via dws (本地 dws)</option>
               </select>
             </label>
           )}
@@ -222,13 +243,54 @@ export function ChannelDialog({
                   ? "channels.nameDiscord"
                   : draft.type === "telegram"
                     ? "channels.nameTelegram"
-                    : "channels.nameDingtalk",
+                    : draft.type === "dingtalk"
+                      ? "channels.nameDingtalk"
+                      : "channels.nameDingtalkDws",
               )}
               value={draft.name}
               onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
             />
           </label>
-          {isDingtalk ? (
+          {isDws ? (
+            <>
+              <label>
+                {tr("channels.dwsListenKind")}
+                <select
+                  aria-label={tr("channels.dwsListenKind")}
+                  value={draft.listenKind}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      listenKind: e.target.value as Draft["listenKind"],
+                    }))
+                  }
+                >
+                  <option value="at-me">@我 + 单聊</option>
+                  <option value="sender">指定人（单聊）</option>
+                  <option value="group">指定群</option>
+                  <option value="all-direct">全部单聊</option>
+                  <option value="all-group">全部群消息</option>
+                </select>
+                <small>{tr("channels.dwsListenKindHelp")}</small>
+              </label>
+              {(draft.listenKind === "sender" || draft.listenKind === "group") && (
+                <label>
+                  {tr("channels.dwsListenTarget")}
+                  <input
+                    aria-label={tr("channels.dwsListenTarget")}
+                    maxLength={200}
+                    placeholder={tr("channels.dwsListenTargetPlaceholder")}
+                    value={draft.listenTarget}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, listenTarget: e.target.value }))
+                    }
+                  />
+                  <small>{tr("channels.dwsListenTargetHelp")}</small>
+                </label>
+              )}
+              <p className="save-notice">{tr("channels.dwsNoCredsHint")}</p>
+            </>
+          ) : isDingtalk ? (
             <>
               <label>
                 {tr("adapter.field.dingtalkClientId")}
@@ -367,7 +429,7 @@ export function ChannelDialog({
                 </Button>
               ))}
             <span className="dialog-actions-spacer" />
-            <Button type="button" variant="outline" disabled={testing || busy || (!isEdit && !credsComplete())} onClick={() => void test()}>
+            <Button type="button" variant="outline" disabled={testing || busy || (isDws && !isEdit) || (!isEdit && !credsComplete())} onClick={() => void test()}>
               {testing ? <CircleNotchIcon className="spin" size={15} /> : null}
               {tr("channels.test")}
             </Button>
